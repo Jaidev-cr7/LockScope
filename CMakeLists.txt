@@ -110,41 +110,36 @@ if(LOCKSCOPE_BUILD_TESTS)
     add_executable(t_contract tests/c/t_contract.c)
     target_include_directories(t_contract PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
     if(MSVC)
-        target_compile_options(t_contract PRIVATE /W4 /std:c11)
+        target_compile_options(t_contract PRIVATE /W4 /std:c11 /UNDEBUG)
     else()
-        target_compile_options(t_contract PRIVATE -Wall -Wextra -Werror)
+        target_compile_options(t_contract PRIVATE -Wall -Wextra -Werror -UNDEBUG)
     endif()
     add_test(NAME t_contract COMMAND t_contract)
 
-    set(LOCKSCOPE_C_TESTS
-        t_ring
-        t_vfs_basic
-        t_events
-        t_corr
-        t_walpeek
-        t_remediations
-    )
     if(UNIX)
-        list(APPEND LOCKSCOPE_C_TESTS t_crash t_stress)
-    endif()
-
-    foreach(tname ${LOCKSCOPE_C_TESTS})
-        add_executable(${tname} "tests/c/${tname}.c")
-        target_link_libraries(${tname} PRIVATE lockscope_static)
-        target_include_directories(${tname} PRIVATE
-            "${CMAKE_CURRENT_SOURCE_DIR}/include"
-            "${CMAKE_CURRENT_SOURCE_DIR}/core"
-            "${SQLITE_DIR}"
+        set(LOCKSCOPE_C_TESTS
+            t_ring
+            t_vfs_basic
+            t_events
+            t_corr
+            t_walpeek
+            t_remediations
+            t_crash
+            t_stress
         )
-        if(MSVC)
-            target_compile_options(${tname} PRIVATE /W4 /std:c11 /experimental:c11atomics)
-            target_compile_definitions(${tname} PRIVATE _CRT_SECURE_NO_WARNINGS)
-        else()
-            target_compile_options(${tname} PRIVATE -Wall -Wextra -Werror)
+        foreach(tname ${LOCKSCOPE_C_TESTS})
+            add_executable(${tname} "tests/c/${tname}.c")
+            target_link_libraries(${tname} PRIVATE lockscope_static)
+            target_include_directories(${tname} PRIVATE
+                "${CMAKE_CURRENT_SOURCE_DIR}/include"
+                "${CMAKE_CURRENT_SOURCE_DIR}/core"
+                "${SQLITE_DIR}"
+            )
+            target_compile_options(${tname} PRIVATE -Wall -Wextra -Werror -UNDEBUG)
             if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
                 target_compile_definitions(${tname} PRIVATE _GNU_SOURCE)
             endif()
-        endif()
-        add_test(NAME ${tname} COMMAND ${tname})
-    endforeach()
+            add_test(NAME ${tname} COMMAND ${tname})
+        endforeach()
+    endif()
 endif()

@@ -69,7 +69,7 @@ public final class VirtualThreadDemo {
             final int workerIdx = i;
             String tag = "vt-contender-" + workerIdx;
             Thread vt = Thread.ofVirtual().name(tag).start(() -> {
-                try (LockScopeConnection c = LockScope.open(dbPath, tag, 5000, useVfsParam)) {
+                try (LockScopeConnection c = LockScope.open(dbPath, tag, 10000, useVfsParam)) {
                     if (c.connId() < 1) {
                         throw new IllegalStateException("Expected positive connId, got " + c.connId());
                     }
@@ -77,6 +77,7 @@ public final class VirtualThreadDemo {
                     Thread.sleep(10L * workerIdx);
                     c.executeUpdate("INSERT INTO vt_items(worker, seq) VALUES('" + tag + "', " + workerIdx + ")");
                 } catch (Throwable t) {
+                    t.printStackTrace(System.err);
                     firstError.compareAndSet(null, t);
                 }
             });

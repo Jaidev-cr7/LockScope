@@ -644,7 +644,9 @@ uint32_t ls_recorder_pid(void) {
     return g_rec.pid ? g_rec.pid : ls_get_pid();
 }
 
+#ifndef _WIN32
 __attribute__((destructor))
 static void lockscope_lib_destructor(void) {
     ls_recorder_shutdown("exit");
 }
+#endif
