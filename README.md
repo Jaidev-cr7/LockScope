@@ -78,7 +78,7 @@ LockScope uses a common C instrumentation core with OS-specific adapters (`core/
 
 | Capability | Linux (x86_64) | macOS (Darwin) | Windows |
 |---|---|---|---|
-| **Verification status** | **Built & live-tested** (Ubuntu 24.04) | **Implemented + CI-configured** *(pending macOS runner)* | **Implemented + CI-configured** *(pending Windows runner)* |
+| **Verification status** | **Locally tested + CI verified** (`ubuntu-latest`: C, ASan/UBSan, Python, Java 21, crash recovery) | **CI verified** (`macos-latest`: C, Python, Java 21, crash recovery; partial external-holder API) | **CI verified (partial)** (`windows-latest`: C contract, Python, UI, crash recovery; Java not in Windows CI, no `/proc/locks`) |
 | Native VFS extension | `build/liblockscope.so` | `build/liblockscope.dylib` | `build/Release/lockscope.dll` |
 | Connection, SQL & WAL shm attribution | Full (`trace_v2`, `FILE_POINTER`, `ATTACH`, `wal_peek`) | Full (`platform_macos.c`) | Full (`platform_windows.c`) |
 | Same-process & multi-process attribution | Full (`spawn` & `fork`) | Full (`spawn` & `fork`) | Full (`spawn`; no `fork` on Windows) |
