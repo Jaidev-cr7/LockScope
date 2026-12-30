@@ -270,7 +270,7 @@ int ls_write_all(ls_fd_t fd, const void *buf, size_t len) {
     while (off < len) {
         DWORD chunk = (len - off > 0x7FFFFFFFu) ? 0x7FFFFFFFu : (DWORD)(len - off);
         DWORD written = 0;
-        if (!WriteFile((HANDLE)fd, p + off, chunk, &written, NULL)) {
+        if (!WriteFile((HANDLE)fd, p + off, chunk, &written, NULL) || written == 0) {
             return -1;
         }
         off += (size_t)written;
@@ -327,12 +327,12 @@ int ls_unlink_path(const char *path) {
  * ============================================================================ */
 
 static void ensure_cs_init(ls_mutex_t *m) {
-    if (m->state == 2) return;
+    if (InterlockedCompareExchange(&m->state, 0, 0) == 2) return;
     if (InterlockedCompareExchange(&m->state, 1, 0) == 0) {
         InitializeCriticalSection((CRITICAL_SECTION *)m->cs_buf);
         InterlockedExchange(&m->state, 2);
     } else {
-        while (m->state != 2) {
+        while (InterlockedCompareExchange(&m->state, 0, 0) != 2) {
             SwitchToThread();
         }
     }
@@ -411,9 +411,11 @@ void ls_atexit_register(void (*fn)(void)) {
 #ifndef LOCKSCOPE_STATIC
 BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved) {
     (void)hinstDLL;
-    if (fdwReason == DLL_PROCESS_DETACH && lpvReserved == NULL) {
-        lockscope_shutdown();
-    }
+    (void)fdwReason;
+    (void)lpvReserved;
+    /* Do not call lockscope_shutdown() inside DllMain: joining the flusher
+     * thread under the Windows loader lock can deadlock FreeLibrary().
+     * Clean shutdown is handled via atexit() outside the loader lock. */
     return TRUE;
 }
 #endif

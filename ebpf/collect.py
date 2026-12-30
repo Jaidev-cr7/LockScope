@@ -263,7 +263,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.out_path == "-":
         out_fh = sys.stdout
     else:
-        fd = os.open(args.out_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        open_flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+        fd = os.open(args.out_path, open_flags, 0o600)
         os.chmod(fd, 0o600)
         out_fh = os.fdopen(fd, "w", encoding="utf-8")
     try:

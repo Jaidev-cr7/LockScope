@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import json
+import os
 from pathlib import Path
+import re
 import struct
 from typing import Any, Optional
 
@@ -487,6 +489,18 @@ def read_ring_header(data: bytes) -> RingHeader:
     )
 
 
+_SAFE_PROC_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,16}$")
+
+
+def _sanitize_proc_id(raw: str, fallback: str) -> str:
+    if raw and _SAFE_PROC_ID_RE.match(raw):
+        return raw
+    cleaned = re.sub(r"[^A-Za-z0-9_-]", "_", fallback)[:16]
+    if not cleaned:
+        raise RingRecoverError(f"invalid proc_id in ring header: {raw!r}")
+    return cleaned
+
+
 def recover_ring_file(
     ring_path: Path | str,
     out_path: Optional[Path | str] = None,
@@ -496,9 +510,8 @@ def recover_ring_file(
     data = rpath.read_bytes()
     hdr = read_ring_header(data)
 
-    proc_id = hdr.proc_id
-    if not proc_id and rpath.stem.startswith("proc-"):
-        proc_id = rpath.stem[len("proc-") :]
+    stem_fallback = rpath.stem[len("proc-") :] if rpath.stem.startswith("proc-") else rpath.stem
+    proc_id = _sanitize_proc_id(hdr.proc_id, stem_fallback)
 
     if out_path is None:
         target = rpath.with_name(f"proc-{proc_id}.recovered.jsonl")
@@ -520,7 +533,14 @@ def recover_ring_file(
 
     records.sort(key=lambda r: int(r["seq"]))
     target.parent.mkdir(parents=True, exist_ok=True)
-    with target.open("w", encoding="utf-8") as fh:
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(target, flags, 0o600)
+    try:
+        if hasattr(os, "fchmod"):
+            os.fchmod(fd, 0o600)
+    except OSError:
+        pass
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
         for rec in records:
             fh.write(json.dumps(rec, separators=(",", ":")) + "\n")
 

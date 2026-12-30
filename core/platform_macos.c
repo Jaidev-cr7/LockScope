@@ -142,7 +142,7 @@ int ls_ring_map_file(const char *path, size_t sz, ls_ring_map_t *out) {
     out->fd = -1;
     if (!path || !path[0] || sz == 0) return -1;
 
-    int fd = open(path, O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    int fd = open(path, O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600);
     if (fd < 0) return -1;
 
     void *mem = MAP_FAILED;
@@ -201,7 +201,7 @@ void ls_ring_unmap(ls_ring_map_t *m, int unlink_file) {
  * ============================================================================ */
 
 ls_fd_t ls_open_append(const char *path) {
-    return open(path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
+    return open(path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC | O_NOFOLLOW, 0600);
 }
 
 int ls_write_all(ls_fd_t fd, const void *buf, size_t len) {

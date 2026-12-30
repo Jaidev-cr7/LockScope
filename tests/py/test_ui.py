@@ -185,6 +185,45 @@ class TestLockScopeWebUI(unittest.TestCase):
         self.assertNotIn("eval(", app_js)
         self.assertNotIn("onclick=", index_html.lower())
 
+    def test_dns_rebinding_host_and_origin_rejected(self) -> None:
+        with _RunningServer(EXAMPLES_DIR / "wal_ckpt_starvation" / "traces") as srv:
+            # Verify Referrer-Policy header is present on valid request
+            st, hdrs, _ = srv.get("/api/health")
+            self.assertEqual(st, 200)
+            self.assertEqual(hdrs.get("referrer-policy"), "no-referrer")
+
+            # DNS rebinding: spoofed Host header must be rejected with 403
+            conn = http.client.HTTPConnection("127.0.0.1", srv.port, timeout=5)
+            try:
+                conn.request("GET", "/api/report", headers={"Host": f"attacker.example:{srv.port}"})
+                resp = conn.getresponse()
+                resp.read()
+                self.assertEqual(resp.status, 403)
+            finally:
+                conn.close()
+
+            # Cross-origin browser request must be rejected with 403
+            conn = http.client.HTTPConnection("127.0.0.1", srv.port, timeout=5)
+            try:
+                conn.request("GET", "/api/report", headers={"Origin": "https://evil.example"})
+                resp = conn.getresponse()
+                resp.read()
+                self.assertEqual(resp.status, 403)
+            finally:
+                conn.close()
+
+    def test_ring_recover_sanitizes_malicious_proc_id(self) -> None:
+        from lockscope.recover import pack_ring_header, pack_ring_cell, recover_ring_file
+        with tempfile.TemporaryDirectory() as td:
+            rpath = Path(td) / "proc-safe001.ring"
+            hdr = pack_ring_header(cell_count=4, flushed_upto=0, proc_id="../../evil")
+            cell = pack_ring_cell(turn=1, seq=1, t_start_ns=100, t_end_ns=100, ev_type=27, a0=5)
+            rpath.write_bytes(hdr + cell + b"\x00" * (256 * 3))
+            out_path, count = recover_ring_file(rpath)
+            self.assertEqual(count, 1)
+            self.assertEqual(out_path.parent.resolve(), Path(td).resolve())
+            self.assertEqual(out_path.name, "proc-safe001.recovered.jsonl")
+
 
 if __name__ == "__main__":
     unittest.main()

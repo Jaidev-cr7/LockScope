@@ -435,10 +435,24 @@ int ls_recorder_init(const char *base_vfs_name, const char *inherited_from) {
     snprintf(g_rec.base_vfs, sizeof(g_rec.base_vfs), "%s",
              (base_vfs_name && base_vfs_name[0]) ? base_vfs_name : LS_DEFAULT_BASE_VFS);
 
-    /* Determine run directory */
+    /* Determine run directory (sanitize run_id against path traversal) */
     char run_id[128];
     if (g_ls_cfg.run_id[0]) {
-        snprintf(run_id, sizeof(run_id), "%s", g_ls_cfg.run_id);
+        size_t j = 0;
+        for (size_t i = 0; g_ls_cfg.run_id[i] && j + 1 < sizeof(run_id); i++) {
+            unsigned char ch = (unsigned char)g_ls_cfg.run_id[i];
+            if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+                (ch >= '0' && ch <= '9') || ch == '_' || ch == '-' ||
+                (ch == '.' && j > 0 && run_id[j - 1] != '.')) {
+                run_id[j++] = (char)ch;
+            } else {
+                run_id[j++] = '_';
+            }
+        }
+        run_id[j] = '\0';
+        if (j == 0) {
+            snprintf(run_id, sizeof(run_id), "run");
+        }
     } else {
         char stamp[20];
         ls_format_utc_stamp(stamp);

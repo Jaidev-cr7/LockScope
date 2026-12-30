@@ -58,7 +58,7 @@ if [ -f "${SHA_FILE}" ]; then
   echo "Verified ${JAR_NAME} (SHA-256: ${ACTUAL_SHA})"
 else
   # Verify against Maven Central's published .sha1 if no pinned .sha256 exists yet
-  REMOTE_SHA1="$(curl -fSL "${URL}.sha1" | awk '{print $1}')"
+  REMOTE_SHA1="$(curl -fSL --proto '=https' --tlsv1.2 "${URL}.sha1" | awk '{print $1}')"
   LOCAL_SHA1="$(calc_sha1 "${JAR_PATH}")"
   if [ "${LOCAL_SHA1}" != "${REMOTE_SHA1}" ]; then
     echo "ERROR: Maven Central SHA-1 mismatch for ${JAR_NAME}!" >&2

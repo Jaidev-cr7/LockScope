@@ -36,6 +36,7 @@ SECURITY_HEADERS: dict[str, str] = {
     ),
     "X-Content-Type-Options": "nosniff",
     "X-Frame-Options": "DENY",
+    "Referrer-Policy": "no-referrer",
     "Cache-Control": "no-store",
 }
 
@@ -514,7 +515,34 @@ class _UiRequestHandler(BaseHTTPRequestHandler):
     def _send_not_found(self) -> None:
         self._send_json(HTTPStatus.NOT_FOUND, {"error": "not_found"})
 
+    def _validate_host_and_origin(self) -> bool:
+        """Block DNS rebinding and cross-origin requests to the localhost UI server."""
+        port = self.server.server_address[1]
+        allowed_hosts = {
+            f"127.0.0.1:{port}",
+            "127.0.0.1",
+            f"localhost:{port}",
+            "localhost",
+        }
+        host_hdr = (self.headers.get("Host") or "").strip().lower()
+        if host_hdr and host_hdr not in allowed_hosts:
+            self._send_json(HTTPStatus.FORBIDDEN, {"error": "invalid_host"})
+            return False
+
+        origin_hdr = (self.headers.get("Origin") or "").strip().lower()
+        if origin_hdr:
+            allowed_origins = {
+                f"http://127.0.0.1:{port}",
+                f"http://localhost:{port}",
+            }
+            if origin_hdr not in allowed_origins:
+                self._send_json(HTTPStatus.FORBIDDEN, {"error": "invalid_origin"})
+                return False
+        return True
+
     def do_GET(self) -> None:  # noqa: N802
+        if not self._validate_host_and_origin():
+            return
         parsed = urllib.parse.urlsplit(self.path)
         raw_path = parsed.path
 
