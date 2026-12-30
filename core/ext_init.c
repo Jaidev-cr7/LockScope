@@ -97,7 +97,7 @@ int lockscope_install(const char *base_vfs_name, int make_default) {
     }
 
     int def = make_default || g_ls_cfg.default_vfs;
-    const char *resolved_base = "unix";
+    const char *resolved_base = LS_DEFAULT_BASE_VFS;
     int rc = ls_vfs_register(base_vfs_name, def, &resolved_base);
     if (rc != SQLITE_OK) return rc;
 
@@ -129,13 +129,8 @@ void lockscope_shutdown(void) {
  * SQLite Loadable Extension Entry Point
  * ============================================================================ */
 
-#ifdef _WIN32
-__declspec(dllexport)
-#else
-__attribute__((visibility("default")))
-#endif
-int sqlite3_lockscope_init(sqlite3 *db, char **pzErrMsg,
-                           const sqlite3_api_routines *pApi) {
+LS_EXPORT int sqlite3_lockscope_init(sqlite3 *db, char **pzErrMsg,
+                                     const sqlite3_api_routines *pApi) {
     (void)pzErrMsg;
 #ifndef LOCKSCOPE_STATIC
     SQLITE_EXTENSION_INIT2(pApi);

@@ -16,16 +16,16 @@
 static _Atomic uint32_t g_next_conn_no = 1;
 static _Atomic uint32_t g_next_stmt_no = 1;
 
-static pthread_mutex_t g_conn_reg_mu = PTHREAD_MUTEX_INITIALIZER;
-static ls_conn        *g_conn_head   = NULL;
+static ls_mutex_t g_conn_reg_mu = LS_MUTEX_INITIALIZER;
+static ls_conn   *g_conn_head   = NULL;
 
 /* ============================================================================
  * TLS Context (ctx_level = E from lockscope_set_context) & last conn_no
  * ============================================================================ */
 
-static __thread int      tls_ctx_active  = 0;
-static __thread uint64_t tls_ctx_sql_id  = 0;
-static __thread uint32_t tls_last_conn   = 0;
+static LS_THREAD_LOCAL int      tls_ctx_active  = 0;
+static LS_THREAD_LOCAL uint64_t tls_ctx_sql_id  = 0;
+static LS_THREAD_LOCAL uint32_t tls_last_conn   = 0;
 
 uint32_t ls_tls_current_conn_no(void) {
     return tls_last_conn;
@@ -41,7 +41,7 @@ uint32_t ls_tls_current_conn_no(void) {
 static _Atomic uint64_t g_sql_seen[LS_SQL_INTERN_BUCKETS];
 
 void ls_correlate_reset_after_fork(void) {
-    pthread_mutex_init(&g_conn_reg_mu, NULL);
+    ls_mutex_init(&g_conn_reg_mu);
     for (uint32_t i = 0; i < LS_SQL_INTERN_BUCKETS; i++) {
         atomic_store_explicit(&g_sql_seen[i], 0, memory_order_relaxed);
     }
@@ -174,34 +174,34 @@ ls_conn *ls_conn_ref(ls_conn *c) {
 void ls_conn_unref(ls_conn *c) {
     if (!c) return;
     if (atomic_fetch_sub_explicit(&c->refs, 1, memory_order_acq_rel) == 1) {
-        pthread_mutex_destroy(&c->mu);
+        ls_mutex_destroy(&c->mu);
         free(c);
     }
 }
 
 ls_conn *ls_conn_find_by_db(sqlite3 *db) {
     if (!db) return NULL;
-    pthread_mutex_lock(&g_conn_reg_mu);
+    ls_mutex_lock(&g_conn_reg_mu);
     for (ls_conn *c = g_conn_head; c; c = c->next) {
         if (c->db == db && !atomic_load_explicit(&c->closing, memory_order_acquire)) {
             ls_conn_ref(c);
-            pthread_mutex_unlock(&g_conn_reg_mu);
+            ls_mutex_unlock(&g_conn_reg_mu);
             return c;
         }
     }
-    pthread_mutex_unlock(&g_conn_reg_mu);
+    ls_mutex_unlock(&g_conn_reg_mu);
     return NULL;
 }
 
 static void conn_registry_add(ls_conn *c) {
-    pthread_mutex_lock(&g_conn_reg_mu);
+    ls_mutex_lock(&g_conn_reg_mu);
     c->next = g_conn_head;
     g_conn_head = c;
-    pthread_mutex_unlock(&g_conn_reg_mu);
+    ls_mutex_unlock(&g_conn_reg_mu);
 }
 
 static void conn_registry_remove(ls_conn *c) {
-    pthread_mutex_lock(&g_conn_reg_mu);
+    ls_mutex_lock(&g_conn_reg_mu);
     ls_conn **pp = &g_conn_head;
     while (*pp) {
         if (*pp == c) {
@@ -211,7 +211,7 @@ static void conn_registry_remove(ls_conn *c) {
         }
         pp = &(*pp)->next;
     }
-    pthread_mutex_unlock(&g_conn_reg_mu);
+    ls_mutex_unlock(&g_conn_reg_mu);
 }
 
 /* ============================================================================
@@ -307,12 +307,107 @@ static uint16_t update_and_emit_txn_state(sqlite3 *db, ls_conn *c) {
 }
 
 /* ============================================================================
+ * ATTACH [DATABASE] <expr> AS <alias> Parser
+ * ============================================================================ */
+
+static const char *skip_ws_and_comments(const char *p) {
+    while (*p) {
+        while (*p && isspace((unsigned char)*p)) p++;
+        if (p[0] == '-' && p[1] == '-') {
+            p += 2;
+            while (*p && *p != '\n') p++;
+        } else if (p[0] == '/' && p[1] == '*') {
+            p += 2;
+            while (*p && !(p[0] == '*' && p[1] == '/')) p++;
+            if (*p) p += 2;
+        } else {
+            break;
+        }
+    }
+    return p;
+}
+
+static int ci_word_match(const char *p, const char *word) {
+    while (*word) {
+        if (tolower((unsigned char)*p) != tolower((unsigned char)*word)) return 0;
+        p++;
+        word++;
+    }
+    return (*p == '\0' || (!isalnum((unsigned char)*p) && *p != '_'));
+}
+
+/* Parses `<alias>` from `ATTACH [DATABASE] <expr> AS <alias>`. Returns 1 if matched. */
+static int parse_attach_alias(const char *sql, char *out, size_t cap) {
+    if (!sql || !out || cap < 2) return 0;
+    out[0] = '\0';
+
+    const char *p = skip_ws_and_comments(sql);
+    if (!ci_word_match(p, "ATTACH")) return 0;
+    p += 6;
+
+    /* Scan forward for standalone AS keyword, skipping string literals */
+    const char *as_pos = NULL;
+    while (*p) {
+        if (*p == '\'' || *p == '"') {
+            char q = *p++;
+            while (*p) {
+                if (*p == q && *(p + 1) == q) {
+                    p += 2;
+                } else if (*p == q) {
+                    p++;
+                    break;
+                } else {
+                    p++;
+                }
+            }
+            continue;
+        }
+        if ((p == sql || (!isalnum((unsigned char)*(p - 1)) && *(p - 1) != '_')) &&
+            ci_word_match(p, "AS")) {
+            as_pos = p + 2;
+        }
+        p++;
+    }
+    if (!as_pos) return 0;
+
+    p = skip_ws_and_comments(as_pos);
+    if (!*p) return 0;
+
+    size_t len = 0;
+    if (*p == '"' || *p == '\'' || *p == '`' || *p == '[') {
+        char close_q = (*p == '[') ? ']' : *p;
+        p++;
+        while (*p && len + 1 < cap) {
+            if (*p == close_q) {
+                if (close_q != ']' && *(p + 1) == close_q) {
+                    out[len++] = close_q;
+                    p += 2;
+                    continue;
+                }
+                break;
+            }
+            out[len++] = *p++;
+        }
+    } else {
+        while (*p && (isalnum((unsigned char)*p) || *p == '_' || (unsigned char)*p >= 0x80) &&
+               len + 1 < cap) {
+            out[len++] = *p++;
+        }
+    }
+    out[len] = '\0';
+    return len > 0 ? 1 : 0;
+}
+
+/* ============================================================================
  * sqlite3_trace_v2 Callback
  * ============================================================================ */
 
 static int ls_trace_cb(unsigned mask, void *ctx, void *p, void *x) {
     ls_conn *c = (ls_conn *)ctx;
     if (!c) return 0;
+
+    /* Reset trace_v2 replacement detector on every trace callback */
+    atomic_store_explicit(&c->locks_without_trace, 0, memory_order_relaxed);
 
     if (mask == SQLITE_TRACE_STMT) {
         sqlite3_stmt *stmt = (sqlite3_stmt *)p;
@@ -330,7 +425,12 @@ static int ls_trace_cb(unsigned mask, void *ctx, void *p, void *x) {
         int emit_stmt = ls_recorder_is_active() && !g_ls_cfg.lock_only;
         uint64_t now = emit_stmt ? ls_mono_ns() : 0;
 
-        pthread_mutex_lock(&c->mu);
+        char attach_alias[64];
+        if (!parse_attach_alias(sql, attach_alias, sizeof(attach_alias))) {
+            attach_alias[0] = '\0';
+        }
+
+        ls_mutex_lock(&c->mu);
         int slot = -1;
         for (int i = 0; i < LS_MAX_STMTS_TRACKED; i++) {
             if (!c->stmts[i].in_use) {
@@ -344,13 +444,15 @@ static int ls_trace_cb(unsigned mask, void *ctx, void *p, void *x) {
         c->stmts[slot].sql_id = sql_id;
         c->stmts[slot].start_ns = now;
         c->stmts[slot].in_use = 1;
+        snprintf(c->stmts[slot].attach_alias, sizeof(c->stmts[slot].attach_alias),
+                 "%s", attach_alias);
 
         uint32_t active = 0;
         for (int i = 0; i < LS_MAX_STMTS_TRACKED; i++) {
             if (c->stmts[i].in_use) active++;
         }
         atomic_store_explicit(&c->active_stmts, active, memory_order_release);
-        pthread_mutex_unlock(&c->mu);
+        ls_mutex_unlock(&c->mu);
 
         atomic_fetch_add_explicit(&c->stmts_total, 1, memory_order_relaxed);
         uint16_t txn = update_and_emit_txn_state(db, c);
@@ -361,7 +463,7 @@ static int ls_trace_cb(unsigned mask, void *ctx, void *p, void *x) {
             ev.t_start_ns = now;
             ev.t_end_ns = now;
             ev.type = LS_EV_STMT_START;
-            ev.tid = ls_gettid();
+            ev.tid = ls_get_tid();
             ev.conn_no = c->conn_no;
             ev.stmt_no = stmt_no;
             ev.a0 = sql_id;
@@ -377,13 +479,20 @@ static int ls_trace_cb(unsigned mask, void *ctx, void *p, void *x) {
         int64_t dur_ns = x ? *(int64_t *)x : 0;
         sqlite3 *db = c->db;
         uint32_t stmt_no = 0;
+        char attach_alias[64];
+        attach_alias[0] = '\0';
 
-        pthread_mutex_lock(&c->mu);
+        ls_mutex_lock(&c->mu);
         for (int i = 0; i < LS_MAX_STMTS_TRACKED; i++) {
             if (c->stmts[i].in_use && c->stmts[i].stmt_ptr == stmt) {
                 stmt_no = c->stmts[i].stmt_no;
+                if (c->stmts[i].attach_alias[0]) {
+                    snprintf(attach_alias, sizeof(attach_alias), "%s",
+                             c->stmts[i].attach_alias);
+                }
                 c->stmts[i].in_use = 0;
                 c->stmts[i].stmt_ptr = NULL;
+                c->stmts[i].attach_alias[0] = '\0';
                 break;
             }
         }
@@ -392,7 +501,12 @@ static int ls_trace_cb(unsigned mask, void *ctx, void *p, void *x) {
             if (c->stmts[i].in_use) active++;
         }
         atomic_store_explicit(&c->active_stmts, active, memory_order_release);
-        pthread_mutex_unlock(&c->mu);
+        ls_mutex_unlock(&c->mu);
+
+        /* Bind attached database file handle when ATTACH completes */
+        if (db && attach_alias[0]) {
+            bind_schema_file(db, c, attach_alias, "attach");
+        }
 
         uint16_t txn = update_and_emit_txn_state(db, c);
 
@@ -403,7 +517,7 @@ static int ls_trace_cb(unsigned mask, void *ctx, void *p, void *x) {
             ev.t_start_ns = now;
             ev.t_end_ns = now;
             ev.type = LS_EV_STMT_END;
-            ev.tid = ls_gettid();
+            ev.tid = ls_get_tid();
             ev.conn_no = c->conn_no;
             ev.stmt_no = stmt_no;
             ev.a0 = dur_ns > 0 ? (uint64_t)dur_ns : 0;
@@ -412,25 +526,26 @@ static int ls_trace_cb(unsigned mask, void *ctx, void *p, void *x) {
             ls_recorder_emit(&ev, LS_CLS_INFO);
         }
     } else if (mask == SQLITE_TRACE_CLOSE) {
-        atomic_store_explicit(&c->closing, 1, memory_order_release);
-        c->db = NULL;
-        conn_registry_remove(c);
+        if (atomic_exchange_explicit(&c->closing, 1, memory_order_acq_rel) == 0) {
+            c->db = NULL;
+            conn_registry_remove(c);
 
-        if (ls_recorder_is_active()) {
-            uint64_t now = ls_mono_ns();
-            ls_event ev;
-            memset(&ev, 0, sizeof(ev));
-            ev.t_start_ns = now;
-            ev.t_end_ns = now;
-            ev.type = LS_EV_CONN_CLOSE;
-            ev.tid = ls_gettid();
-            ev.conn_no = c->conn_no;
-            ev.a0 = c->open_ns;
-            ev.a1 = atomic_load_explicit(&c->stmts_total, memory_order_relaxed);
-            ls_recorder_emit(&ev, LS_CLS_LOCK);
+            if (ls_recorder_is_active()) {
+                uint64_t now = ls_mono_ns();
+                ls_event ev;
+                memset(&ev, 0, sizeof(ev));
+                ev.t_start_ns = now;
+                ev.t_end_ns = now;
+                ev.type = LS_EV_CONN_CLOSE;
+                ev.tid = ls_get_tid();
+                ev.conn_no = c->conn_no;
+                ev.a0 = c->open_ns;
+                ev.a1 = atomic_load_explicit(&c->stmts_total, memory_order_relaxed);
+                ls_recorder_emit(&ev, LS_CLS_LOCK);
+            }
+
+            ls_conn_unref(c);
         }
-
-        ls_conn_unref(c);
     }
 
     return 0;
@@ -441,7 +556,29 @@ static int ls_trace_cb(unsigned mask, void *ctx, void *p, void *x) {
  * ============================================================================ */
 
 static void sql_func_destroy(void *pApp) {
-    ls_conn_unref((ls_conn *)pApp);
+    ls_conn *c = (ls_conn *)pApp;
+    /* Fallback cleanup if application replaced sqlite3_trace_v2 so TRACE_CLOSE never fired */
+    if (c && atomic_exchange_explicit(&c->closing, 1, memory_order_acq_rel) == 0) {
+        c->db = NULL;
+        conn_registry_remove(c);
+
+        if (ls_recorder_is_active()) {
+            uint64_t now = ls_mono_ns();
+            ls_event ev;
+            memset(&ev, 0, sizeof(ev));
+            ev.t_start_ns = now;
+            ev.t_end_ns = now;
+            ev.type = LS_EV_CONN_CLOSE;
+            ev.tid = ls_get_tid();
+            ev.conn_no = c->conn_no;
+            ev.a0 = c->open_ns;
+            ev.a1 = atomic_load_explicit(&c->stmts_total, memory_order_relaxed);
+            ls_recorder_emit(&ev, LS_CLS_LOCK);
+        }
+
+        ls_conn_unref(c);
+    }
+    ls_conn_unref(c);
 }
 
 static void sql_fn_conn_id(sqlite3_context *ctx, int argc, sqlite3_value **argv) {
@@ -460,9 +597,9 @@ static void sql_fn_tag(sqlite3_context *ctx, int argc, sqlite3_value **argv) {
     const unsigned char *txt = sqlite3_value_text(argv[0]);
     const char *tag = txt ? (const char *)txt : "";
 
-    pthread_mutex_lock(&c->mu);
+    ls_mutex_lock(&c->mu);
     snprintf(c->tag, sizeof(c->tag), "%s", tag);
-    pthread_mutex_unlock(&c->mu);
+    ls_mutex_unlock(&c->mu);
 
     if (ls_recorder_is_active()) {
         uint64_t now = ls_mono_ns();
@@ -524,9 +661,11 @@ static void attach_to_db(sqlite3 *db) {
     atomic_init(&c->active_stmts, 0);
     atomic_init(&c->last_txn_state, LS_TXN_NONE);
     atomic_init(&c->stmts_total, 0);
+    atomic_init(&c->locks_without_trace, 0);
+    atomic_init(&c->trace_warned, 0);
     c->open_ns = ls_mono_ns();
     c->owner_pid = ls_recorder_pid();
-    pthread_mutex_init(&c->mu, NULL);
+    ls_mutex_init(&c->mu);
 
     conn_registry_add(c);
 
@@ -587,6 +726,30 @@ void ls_correlate_bind_existing_db(sqlite3 *db) {
  * Lock Event Context Filler (called from io.c on xLock/xUnlock/xShmLock)
  * ============================================================================ */
 
+static void check_trace_replaced(ls_conn *c, const ls_event *ev) {
+    if ((ev->type == LS_EV_LOCK || ev->type == LS_EV_SHM_LOCK) &&
+        ev->active_stmts == 0 && ev->ctx_level == LS_CTX_N &&
+        !atomic_load_explicit(&c->closing, memory_order_acquire)) {
+        uint32_t n = atomic_fetch_add_explicit(&c->locks_without_trace, 1,
+                                               memory_order_relaxed) + 1;
+        if (n >= 8 &&
+            !atomic_exchange_explicit(&c->trace_warned, 1, memory_order_acq_rel)) {
+            if (ls_recorder_is_active()) {
+                uint64_t now = ls_mono_ns();
+                ls_event note;
+                memset(&note, 0, sizeof(note));
+                note.t_start_ns = now;
+                note.t_end_ns = now;
+                note.type = LS_EV_APP_NOTE;
+                note.tid = ls_get_tid();
+                note.conn_no = c->conn_no;
+                snprintf(note.text, sizeof(note.text), "trace_v2_replaced_suspected");
+                ls_recorder_emit(&note, LS_CLS_INFO);
+            }
+        }
+    }
+}
+
 void ls_fill_lock_ctx(ls_file *f, ls_event *ev) {
     uint32_t bound = atomic_load_explicit(&f->bound_conns, memory_order_relaxed);
     if (bound > 1) {
@@ -624,10 +787,11 @@ void ls_fill_lock_ctx(ls_file *f, ls_event *ev) {
     if (atomic_load_explicit(&c->active_stmts, memory_order_acquire) == 0) {
         ev->active_stmts = 0;
         ev->ctx_level = LS_CTX_N;
+        check_trace_replaced(c, ev);
         return;
     }
 
-    pthread_mutex_lock(&c->mu);
+    ls_mutex_lock(&c->mu);
     uint32_t count = 0;
     uint32_t first_no = 0, second_no = 0, third_no = 0;
     uint64_t first_sql = 0;
@@ -644,11 +808,12 @@ void ls_fill_lock_ctx(ls_file *f, ls_event *ev) {
             }
         }
     }
-    pthread_mutex_unlock(&c->mu);
+    ls_mutex_unlock(&c->mu);
 
     ev->active_stmts = (uint16_t)count;
     if (count == 0) {
         ev->ctx_level = LS_CTX_N;
+        check_trace_replaced(c, ev);
     } else if (count == 1) {
         ev->ctx_level = LS_CTX_S;
         ev->stmt_no = first_no;
@@ -682,9 +847,9 @@ int lockscope_tag_connection(struct sqlite3 *db, const char *tag) {
     if (!c) return SQLITE_NOTFOUND;
 
     const char *t = tag ? tag : "";
-    pthread_mutex_lock(&c->mu);
+    ls_mutex_lock(&c->mu);
     snprintf(c->tag, sizeof(c->tag), "%s", t);
-    pthread_mutex_unlock(&c->mu);
+    ls_mutex_unlock(&c->mu);
 
     if (ls_recorder_is_active()) {
         uint64_t now = ls_mono_ns();

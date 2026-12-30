@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import sys
 import threading
 import time
 from typing import Any, Optional
@@ -12,8 +13,10 @@ from typing import Any, Optional
 from lockscope.model import SCHEMA_VERSION
 from lockscope.oslocks import (
     decode_sqlite_lock,
+    probe_macos_fcntl_locks,
     read_proc_locks,
     read_proc_metadata,
+    sample_windows_locks,
 )
 
 
@@ -22,6 +25,14 @@ def read_boot_id(path: str | Path = "/proc/sys/kernel/random/boot_id") -> str:
         return Path(path).read_text(encoding="utf-8").strip()
     except OSError:
         return "unknown"
+
+
+def _dev_major_minor(st_dev: int) -> tuple[int, int]:
+    maj_fn = getattr(os, "major", None)
+    min_fn = getattr(os, "minor", None)
+    if maj_fn is not None and min_fn is not None:
+        return int(maj_fn(st_dev)), int(min_fn(st_dev))
+    return int(st_dev), 0
 
 
 def stat_db_identities(db_path: Path | str) -> tuple[str, dict[str, tuple[str, str]], list[str]]:
@@ -34,14 +45,16 @@ def stat_db_identities(db_path: Path | str) -> tuple[str, dict[str, tuple[str, s
     targets: dict[str, tuple[str, str]] = {}
 
     st_db = os.stat(p)
-    db_id = f"{os.major(st_db.st_dev)}:{os.minor(st_db.st_dev)}:{st_db.st_ino}"
+    maj, mn = _dev_major_minor(st_db.st_dev)
+    db_id = f"{maj}:{mn}:{st_db.st_ino}"
     targets[db_id] = ("db", str(p))
 
     shm_path = Path(f"{p}-shm")
     if shm_path.exists():
         try:
             st_shm = os.stat(shm_path)
-            shm_id = f"{os.major(st_shm.st_dev)}:{os.minor(st_shm.st_dev)}:{st_shm.st_ino}"
+            smaj, smn = _dev_major_minor(st_shm.st_dev)
+            shm_id = f"{smaj}:{smn}:{st_shm.st_ino}"
             targets[shm_id] = ("shm", str(shm_path))
         except OSError as exc:
             gaps.append(f"stat {shm_path}: {exc}")
@@ -57,10 +70,45 @@ def sample_db_locks(
     boot_id: Optional[str] = None,
     proc_locks_path: str | Path = "/proc/locks",
     proc_root: str | Path = "/proc",
+    platform_name: Optional[str] = None,
 ) -> dict[str, Any]:
     """Capture a single schema-valid `os_snapshot` record for db_path (and its -shm)."""
     db_id, targets, gaps = stat_db_identities(db_path)
     ts = time.monotonic_ns()
+    plat = (platform_name if platform_name is not None else sys.platform).lower()
+
+    if plat == "darwin":
+        locks_out, mac_gaps = probe_macos_fcntl_locks(db_path)
+        gaps.extend(mac_gaps)
+        return {
+            "v": SCHEMA_VERSION,
+            "t": "os_snapshot",
+            "src": src,
+            "seq": seq,
+            "ts": ts,
+            "te": ts,
+            "db_id": db_id,
+            "boot_id": boot_id if boot_id is not None else read_boot_id(),
+            "locks": locks_out,
+            "gaps": gaps,
+        }
+
+    if plat in ("win32", "cygwin", "msys"):
+        locks_out, win_gaps = sample_windows_locks(db_path)
+        gaps.extend(win_gaps)
+        return {
+            "v": SCHEMA_VERSION,
+            "t": "os_snapshot",
+            "src": src,
+            "seq": seq,
+            "ts": ts,
+            "te": ts,
+            "db_id": db_id,
+            "boot_id": boot_id if boot_id is not None else read_boot_id(),
+            "locks": locks_out,
+            "gaps": gaps,
+        }
+
     entries, read_gaps = read_proc_locks(proc_locks_path)
     gaps.extend(read_gaps)
 

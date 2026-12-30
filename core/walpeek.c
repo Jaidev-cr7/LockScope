@@ -31,34 +31,34 @@
 
 void ls_walpeek_on_map(ls_file *f, int iPg, int pgsz, void *pMem) {
     if (!f || iPg != 0 || !pMem || pgsz < 136) return;
-    pthread_mutex_lock(&f->shm_mu);
+    ls_mutex_lock(&f->shm_mu);
     f->shm0 = (volatile uint32_t *)pMem;
     f->shm0_sz = pgsz;
-    pthread_mutex_unlock(&f->shm_mu);
+    ls_mutex_unlock(&f->shm_mu);
 }
 
 void ls_walpeek_on_unmap(ls_file *f) {
     if (!f) return;
-    pthread_mutex_lock(&f->shm_mu);
+    ls_mutex_lock(&f->shm_mu);
     f->shm0 = NULL;
     f->shm0_sz = 0;
-    pthread_mutex_unlock(&f->shm_mu);
+    ls_mutex_unlock(&f->shm_mu);
 }
 
 void ls_walpeek_sample(ls_file *f, uint32_t conn_no) {
     if (!f || !g_ls_cfg.wal_peek || !ls_recorder_is_active()) return;
 
     uint32_t w[34];
-    pthread_mutex_lock(&f->shm_mu);
+    ls_mutex_lock(&f->shm_mu);
     if (!f->shm0 || f->shm0_sz < 136) {
-        pthread_mutex_unlock(&f->shm_mu);
+        ls_mutex_unlock(&f->shm_mu);
         return;
     }
     const _Atomic uint32_t *base = (const _Atomic uint32_t *)(const void *)f->shm0;
     for (int i = 0; i < 34; i++) {
         w[i] = atomic_load_explicit(&base[i], memory_order_relaxed);
     }
-    pthread_mutex_unlock(&f->shm_mu);
+    ls_mutex_unlock(&f->shm_mu);
 
     /* Compare the two 12-word WalIndexHdr copies to detect torn reads */
     int torn = 0;

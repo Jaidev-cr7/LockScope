@@ -6,6 +6,7 @@
 
 #include "internal.h"
 
+#include <ctype.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -57,7 +58,7 @@ static int ls_io_close(sqlite3_file *pFile) {
 
     ls_conn *c = atomic_exchange_explicit(&f->conn, NULL, memory_order_acq_rel);
     if (c) ls_conn_unref(c);
-    pthread_mutex_destroy(&f->shm_mu);
+    ls_mutex_destroy(&f->shm_mu);
     f->magic = 0;
     return rc;
 }
@@ -239,40 +240,60 @@ static int ls_io_file_control(sqlite3_file *pFile, int op, void *pArg) {
         return rc;
     }
 
-    int rec = ls_recorder_is_active() && !g_ls_cfg.lock_only;
+    int active = ls_recorder_is_active();
+    int rec = active && !g_ls_cfg.lock_only;
 
-    if (op == SQLITE_FCNTL_PRAGMA && pArg && rec) {
+    if (op == SQLITE_FCNTL_PRAGMA && pArg && active) {
         char **az = (char **)pArg;
         const char *pname = az[1] ? az[1] : "";
         const char *parg  = az[2] ? az[2] : "";
-        uint64_t ts = ls_mono_ns();
-        int rc = real->pMethods->xFileControl(real, op, pArg);
-        uint64_t te = ls_mono_ns();
 
-        ls_event ev;
-        memset(&ev, 0, sizeof(ev));
-        ev.t_start_ns = ts;
-        ev.t_end_ns = te;
-        ev.type = LS_EV_PRAGMA;
-        ev.rc = rc;
-        ev.tid = ls_gettid();
-        ev.file_no = f->file_no;
-        ev.db_no = f->db_no;
-        ev.conn_no = file_conn_no(f);
+        /* Normalize pragma name to lowercase to reliably match locking_mode / journal_mode */
+        char norm_name[49];
         size_t nlen = strlen(pname);
         if (nlen > 48) nlen = 48;
-        memcpy(ev.text, pname, nlen);
-        ev.text[nlen] = '\0';
-        ev.a0 = nlen;
-        if (parg[0] && nlen + 2 < LS_EVENT_TEXT_MAX) {
-            size_t avail = LS_EVENT_TEXT_MAX - nlen - 2;
-            size_t alen = strlen(parg);
-            if (alen > avail) alen = avail;
-            memcpy(ev.text + nlen + 1, parg, alen);
-            ev.text[nlen + 1 + alen] = '\0';
+        for (size_t i = 0; i < nlen; i++) {
+            norm_name[i] = (char)tolower((unsigned char)pname[i]);
         }
-        ls_recorder_emit(&ev, LS_CLS_INFO);
-        return rc;
+        norm_name[nlen] = '\0';
+
+        int is_mode_pragma = (strcmp(norm_name, "locking_mode") == 0 ||
+                              strcmp(norm_name, "journal_mode") == 0);
+
+        if (rec || is_mode_pragma) {
+            uint64_t ts = ls_mono_ns();
+            int rc = real->pMethods->xFileControl(real, op, pArg);
+            uint64_t te = ls_mono_ns();
+
+            ls_event ev;
+            memset(&ev, 0, sizeof(ev));
+            ev.t_start_ns = ts;
+            ev.t_end_ns = te;
+            ev.type = LS_EV_PRAGMA;
+            ev.rc = rc;
+            ev.tid = ls_get_tid();
+            ev.file_no = f->file_no;
+            ev.db_no = f->db_no;
+            ev.conn_no = file_conn_no(f);
+            memcpy(ev.text, norm_name, nlen);
+            ev.text[nlen] = '\0';
+            ev.a0 = nlen;
+            if (parg[0] && nlen + 2 < LS_EVENT_TEXT_MAX) {
+                size_t avail = LS_EVENT_TEXT_MAX - nlen - 2;
+                size_t alen = strlen(parg);
+                if (alen > avail) alen = avail;
+                if (is_mode_pragma) {
+                    for (size_t i = 0; i < alen; i++) {
+                        ev.text[nlen + 1 + i] = (char)tolower((unsigned char)parg[i]);
+                    }
+                } else {
+                    memcpy(ev.text + nlen + 1, parg, alen);
+                }
+                ev.text[nlen + 1 + alen] = '\0';
+            }
+            ls_recorder_emit(&ev, is_mode_pragma ? LS_CLS_LOCK : LS_CLS_INFO);
+            return rc;
+        }
     }
 
     int rc = real->pMethods->xFileControl(real, op, pArg);
@@ -397,9 +418,21 @@ static int ls_io_shm_lock(sqlite3_file *pFile, int offset, int n, int flags) {
         ev.a2 = sql_id;
         ls_recorder_emit(&ev, LS_CLS_LOCK);
 
-        /* Trigger WAL peek on failed shm_lock or checkpoint/write lock acquisition */
+        /* Trigger WAL peek on:
+         * 1) failed shm_lock,
+         * 2) checkpoint/write lock acquisition, or
+         * 3) WAL_WRITE (slot 0) UNLOCK|EXCLUSIVE while any READ(k) bit (0xF8) is
+         *    held in f->shm_shared (captures post-commit i_change/mx_frame for
+         *    SQLITE_BUSY_SNAPSHOT evidence even when no lock returned BUSY). */
+        int wal_write_unlock_with_reader =
+            (offset == 0 &&
+             (flags & SQLITE_SHM_UNLOCK) &&
+             (flags & SQLITE_SHM_EXCLUSIVE) &&
+             (f->shm_shared & 0xF8u) != 0);
         if (g_ls_cfg.wal_peek &&
-            (rc != SQLITE_OK || (offset <= 1 && (flags & SQLITE_SHM_LOCK)))) {
+            (rc != SQLITE_OK ||
+             (offset <= 1 && (flags & SQLITE_SHM_LOCK)) ||
+             wal_write_unlock_with_reader)) {
             ls_walpeek_sample(f, ev.conn_no);
         }
     }

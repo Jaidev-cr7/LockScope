@@ -37,6 +37,7 @@
  */
 
 #include "lockscope.h"
+#include "platform.h"
 
 #ifdef LOCKSCOPE_STATIC
 #include "sqlite3.h"
@@ -45,15 +46,9 @@
 SQLITE_EXTENSION_INIT3
 #endif
 
-#include <pthread.h>
 #include <stdatomic.h>
 #include <stddef.h>
 #include <stdint.h>
-#include <limits.h>
-
-#ifndef PATH_MAX
-#define PATH_MAX 4096
-#endif
 
 #define LS_ROUND8(x) (((size_t)(x) + 7u) & ~(size_t)7u)
 #define LS_MAX_STMTS_TRACKED 8
@@ -127,6 +122,7 @@ typedef struct ls_stmt_slot {
     uint64_t sql_id;
     uint64_t start_ns;
     int      in_use;
+    char     attach_alias[64]; /* non-empty when SQL is ATTACH ... AS <alias> */
 } ls_stmt_slot;
 
 typedef struct ls_conn {
@@ -139,9 +135,11 @@ typedef struct ls_conn {
     _Atomic uint32_t active_stmts;
     _Atomic uint32_t last_txn_state;
     _Atomic uint64_t stmts_total;
+    _Atomic uint32_t locks_without_trace; /* detect sqlite3_trace_v2 replacement */
+    _Atomic int      trace_warned;
     uint64_t         open_ns;
     uint32_t         owner_pid;      /* detect fork inheritance */
-    pthread_mutex_t  mu;             /* protects stmts[] and tag */
+    ls_mutex_t       mu;             /* protects stmts[] and tag */
     char             tag[64];
     ls_stmt_slot     stmts[LS_MAX_STMTS_TRACKED];
     struct ls_conn  *next;           /* registry linked list */
@@ -161,7 +159,7 @@ typedef struct ls_file {
     uint16_t           shm_shared;   /* shadow WAL shared lock bitmask */
     uint16_t           shm_excl;     /* shadow WAL excl lock bitmask */
     /* WAL-index region 0 pointer for read-only peek */
-    pthread_mutex_t    shm_mu;
+    ls_mutex_t         shm_mu;
     volatile uint32_t *shm0;
     int                shm0_sz;
     /* Per-file I/O stats (relaxed atomics) */
@@ -178,12 +176,13 @@ static inline sqlite3_file *ls_file_real(ls_file *f) {
 }
 
 /* ============================================================================
- * Time & Thread helpers
+ * Hashing helpers (recorder.c); clocks/TIDs come from platform.h
  * ============================================================================ */
 
-uint64_t ls_mono_ns(void);
-uint64_t ls_real_ns(void);
-uint32_t ls_gettid(void);
+static inline uint32_t ls_gettid(void) {
+    return ls_get_tid();
+}
+
 uint64_t ls_fnv1a_64(const void *data, size_t len);
 void     ls_sha1_hex(const void *data, size_t len, char out_hex[41]);
 
@@ -202,9 +201,7 @@ typedef struct ls_ring {
     ls_cell         *cells;
     uint32_t         cell_count;
     uint32_t         mask;
-    int              fd;          /* >= 0 if file-backed */
-    size_t           mmap_sz;
-    char             path[PATH_MAX];
+    ls_ring_map_t    map;
     _Alignas(64) _Atomic uint64_t enq_pos;
     _Alignas(64) _Atomic uint64_t deq_pos;
     _Alignas(64) _Atomic uint32_t max_fill;

@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import multiprocessing as mp
 from pathlib import Path
+import sys
 import tempfile
 import time
 
@@ -73,6 +74,8 @@ def run_mp_demo(
         setup.close()
 
     if start_method == "fork":
+        if sys.platform == "win32":
+            raise RuntimeError("fork start method is not supported on Windows; use 'spawn'")
         # Install in parent BEFORE fork to exercise pthread_atfork child reset!
         lockscope_py.install(trace_dir=trace_root, run_id=run_id)
 
@@ -104,7 +107,8 @@ def run_mp_demo(
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="LockScope multiprocessing contention demo")
-    parser.add_argument("--start-method", choices=["spawn", "fork"], default="spawn")
+    choices = ["spawn"] if sys.platform == "win32" else ["spawn", "fork"]
+    parser.add_argument("--start-method", choices=choices, default="spawn")
     parser.add_argument("--dir", default=None)
     parser.add_argument("--hold-s", type=float, default=1.15)
     args = parser.parse_args()

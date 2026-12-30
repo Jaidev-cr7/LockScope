@@ -1,11 +1,19 @@
-"""Linux /proc/locks and /proc/<pid> parser for SQLite lock diagnosis (ARCHITECTURE.md §14, T3-07)."""
+"""Cross-platform OS lock inspection for SQLite lock diagnosis (ARCHITECTURE.md §14, T3-07)."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 import os
 from pathlib import Path
-from typing import Any, Optional
+import struct
+import subprocess
+import sys
+from typing import Any, Callable, Optional
+
+try:
+    import fcntl as _fcntl
+except ImportError:  # pragma: no cover - Windows
+    _fcntl = None  # type: ignore[assignment]
 
 # SQLite unix VFS lock byte ranges (ARCHITECTURE.md §5.1 & §5.2)
 PENDING_BYTE = 0x40000000          # 1073741824
@@ -329,3 +337,218 @@ def read_proc_metadata(
             meta["pid_reused"] = True
 
     return meta, gaps
+
+
+# ---------------------------------------------------------------------------
+# Cross-platform OS lock capability & macOS / Windows adapters
+# ---------------------------------------------------------------------------
+
+def get_os_lock_capability(platform_name: Optional[str] = None) -> dict[str, Any]:
+    """Return structured OS lock inspection capability for the current or given platform."""
+    plat = (platform_name if platform_name is not None else sys.platform).lower()
+    if plat.startswith("linux"):
+        return {
+            "platform": "linux",
+            "supported": True,
+            "granularity": "full_proc_locks",
+            "limits": [],
+        }
+    if plat == "darwin":
+        return {
+            "platform": "darwin",
+            "supported": True,
+            "granularity": "f_getlk_single_holder",
+            "limits": [
+                "macos_f_getlk_single_holder_only: fcntl(F_GETLK) returns at most one conflicting holder per byte range and cannot enumerate all concurrent SHARED holders",
+            ],
+        }
+    if plat in ("win32", "cygwin", "msys"):
+        return {
+            "platform": "win32",
+            "supported": False,
+            "granularity": "none",
+            "limits": [
+                "windows_no_proc_locks_api: Windows LockFileEx has no unprivileged API to enumerate external lock holders",
+            ],
+        }
+    return {
+        "platform": plat,
+        "supported": False,
+        "granularity": "none",
+        "limits": [f"unsupported_os_lock_platform: {plat}"],
+    }
+
+
+def _macos_ps_metadata(pid: int) -> tuple[dict[str, Any], list[str]]:
+    """Best-effort process metadata on macOS via `ps -o ppid=,comm=,args= -p <pid>`."""
+    if pid <= 0:
+        return {"pid": pid, "pid_ns_ok": False}, []
+    meta: dict[str, Any] = {"pid": pid, "pid_ns_ok": True}
+    gaps: list[str] = []
+    try:
+        proc = subprocess.run(
+            ["ps", "-o", "ppid=,comm=,args=", "-p", str(pid)],
+            capture_output=True,
+            text=True,
+            timeout=2.0,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        gaps.append(f"ps -p {pid}: {exc}")
+        return meta, gaps
+
+    line = proc.stdout.strip()
+    if not line:
+        gaps.append(f"ps -p {pid}: process not found")
+        return meta, gaps
+
+    parts = line.split(None, 2)
+    try:
+        meta["ppid"] = int(parts[0])
+    except (ValueError, IndexError):
+        pass
+    if len(parts) >= 2:
+        meta["comm"] = os.path.basename(parts[1])
+    if len(parts) >= 3:
+        meta["cmdline"] = parts[2][:256]
+    elif len(parts) >= 2:
+        meta["cmdline"] = parts[1][:256]
+    return meta, gaps
+
+
+# macOS (darwin) struct flock layout (64-bit):
+#   off_t l_start (q), off_t l_len (q), pid_t l_pid (i), short l_type (h), short l_whence (h)
+_DARWIN_FLOCK_FMT = "@qqihh"
+_DARWIN_F_RDLCK = 1
+_DARWIN_F_UNLCK = 2
+_DARWIN_F_WRLCK = 3
+
+
+def _darwin_pack_flock(l_type: int, l_whence: int, l_start: int, l_len: int, l_pid: int = 0) -> bytes:
+    return struct.pack(_DARWIN_FLOCK_FMT, l_start, l_len, l_pid, l_type, l_whence)
+
+
+def _darwin_unpack_flock(buf: bytes) -> tuple[int, int, int, int, int]:
+    """Return (l_type, l_whence, l_start, l_len, l_pid)."""
+    l_start, l_len, l_pid, l_type, l_whence = struct.unpack(_DARWIN_FLOCK_FMT, buf)
+    return l_type, l_whence, l_start, l_len, l_pid
+
+
+def probe_macos_fcntl_locks(
+    db_path: Path | str,
+    *,
+    fcntl_fn: Optional[Callable[[int, int, bytes], bytes]] = None,
+    ps_fn: Optional[Callable[[int], tuple[dict[str, Any], list[str]]]] = None,
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """Probe SQLite main DB and -shm byte ranges on macOS via non-blocking fcntl(F_GETLK).
+
+    Always appends `"macos_f_getlk_single_holder_only"` to gaps because F_GETLK
+    returns at most one conflicting holder per probed range.
+    """
+    gaps: list[str] = ["macos_f_getlk_single_holder_only"]
+    locks_out: list[dict[str, Any]] = []
+
+    if fcntl_fn is None:
+        if _fcntl is None:
+            gaps.append("fcntl unavailable on this platform")
+            return locks_out, gaps
+        fcntl_fn = _fcntl.fcntl
+        f_getlk = _fcntl.F_GETLK
+        f_rdlck = _fcntl.F_RDLCK
+        f_unlck = _fcntl.F_UNLCK
+        f_wrlck = _fcntl.F_WRLCK
+    else:
+        f_getlk = getattr(_fcntl, "F_GETLK", 7) if _fcntl is not None else 7
+        f_rdlck = _DARWIN_F_RDLCK
+        f_unlck = _DARWIN_F_UNLCK
+        f_wrlck = _DARWIN_F_WRLCK
+
+    ps_lookup = ps_fn if ps_fn is not None else _macos_ps_metadata
+    meta_cache: dict[int, dict[str, Any]] = {}
+
+    db_p = Path(db_path)
+    shm_p = Path(f"{db_p}-shm")
+
+    probe_plan: list[tuple[Path, str, list[tuple[int, int]]]] = [
+        (
+            db_p,
+            "db",
+            [
+                (PENDING_BYTE, 1),
+                (RESERVED_BYTE, 1),
+                (SHARED_FIRST, SHARED_SIZE),
+            ],
+        ),
+    ]
+    if shm_p.exists():
+        probe_plan.append(
+            (
+                shm_p,
+                "shm",
+                [(SHM_BASE + i, 1) for i in range(len(SHM_SLOT_NAMES))] + [(SHM_DMS_BYTE, 1)],
+            )
+        )
+
+    for target_path, file_kind, ranges in probe_plan:
+        fd: Optional[int] = None
+        try:
+            fd = os.open(target_path, os.O_RDONLY)
+        except OSError as exc:
+            gaps.append(f"open {target_path}: {exc}")
+            continue
+
+        try:
+            for start, length in ranges:
+                probe_buf = _darwin_pack_flock(f_wrlck, os.SEEK_SET, start, length, 0)
+                try:
+                    res_buf = fcntl_fn(fd, f_getlk, probe_buf)
+                except OSError as exc:
+                    gaps.append(f"fcntl(F_GETLK) {target_path} [{start}+{length}]: {exc}")
+                    continue
+
+                l_type, _whence, r_start, r_len, r_pid = _darwin_unpack_flock(res_buf)
+                if l_type == f_unlck or r_pid <= 0:
+                    continue
+
+                mode = "WRITE" if l_type == f_wrlck else ("READ" if l_type == f_rdlck else "WRITE")
+                r_end: Optional[int] = (r_start + r_len - 1) if r_len > 0 else None
+                decoded = decode_sqlite_lock(file_kind, r_start, r_end, mode=mode)
+
+                if r_pid not in meta_cache:
+                    meta, mgaps = ps_lookup(r_pid)
+                    gaps.extend(mgaps)
+                    meta_cache[r_pid] = meta
+                else:
+                    meta = meta_cache[r_pid]
+
+                row: dict[str, Any] = {
+                    "kind": "POSIX",
+                    "mode": mode,
+                    "pid": r_pid,
+                    "pid_ns_ok": True,
+                    "file": file_kind,
+                    "start": r_start,
+                    "end": r_end if r_end is not None else -1,
+                    "decoded": decoded,
+                    "waiting": False,
+                }
+                if "comm" in meta:
+                    row["comm"] = meta["comm"]
+                if "cmdline" in meta:
+                    row["cmdline"] = meta["cmdline"]
+                if "ppid" in meta:
+                    row["ppid"] = meta["ppid"]
+                locks_out.append(row)
+        finally:
+            if fd is not None:
+                os.close(fd)
+
+    return locks_out, gaps
+
+
+def sample_windows_locks(db_path: Path | str) -> tuple[list[dict[str, Any]], list[str]]:
+    """Windows OS lock adapter: never invents holders; reports explicit API gap."""
+    _ = db_path
+    return [], [
+        "windows_no_proc_locks_api: Windows LockFileEx has no unprivileged API to enumerate external lock holders",
+    ]

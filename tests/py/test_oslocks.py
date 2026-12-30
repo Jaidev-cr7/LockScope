@@ -17,10 +17,12 @@ from lockscope.oslocks import (
     SHM_BASE,
     SHM_DMS_BYTE,
     decode_sqlite_lock,
+    get_os_lock_capability,
     is_blocker_lock,
     parse_proc_locks,
     parse_proc_stat_start_ticks,
     read_proc_metadata,
+    sample_windows_locks,
 )
 from lockscope.sampler import LockSampler, sample_db_locks
 
@@ -144,6 +146,14 @@ class TestOsLocksAndSampler(unittest.TestCase):
                 self.assertIsNone(s2)
             finally:
                 os.close(fd)
+
+    def test_os_lock_capability_and_windows_gap(self) -> None:
+        self.assertEqual(get_os_lock_capability("linux")["granularity"], "full_proc_locks")
+        self.assertEqual(get_os_lock_capability("darwin")["granularity"], "f_getlk_single_holder")
+        self.assertFalse(get_os_lock_capability("win32")["supported"])
+        locks, gaps = sample_windows_locks("/tmp/nonexistent.db")
+        self.assertEqual(locks, [])
+        self.assertTrue(any("windows_no_proc_locks_api" in g for g in gaps))
 
 
 if __name__ == "__main__":

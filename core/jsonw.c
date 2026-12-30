@@ -390,6 +390,9 @@ size_t ls_json_format_event(char *buf, size_t cap, const ls_event *ev,
         }
         jb_kv_u64(&jb, "active", ev->active_stmts);
         jb_kv_str(&jb, "txn", txn_name(ev->txn_state));
+        if (ev->flags & LS_F_CONN_AMBIGUOUS) {
+            jb_kv_bool(&jb, "conn_ambiguous", 1);
+        }
         if (ev->flags & LS_F_CONN_CLOSING) {
             jb_kv_str(&jb, "conn_state", "closing");
         }

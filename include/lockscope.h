@@ -184,19 +184,34 @@ typedef struct ls_stats {
     uint32_t ring_cells;
 } ls_stats;
 
+/* Export macro for shared library / DLL builds */
+#ifndef LS_EXPORT
+#  if defined(_WIN32) || defined(__CYGWIN__)
+#    ifdef LOCKSCOPE_STATIC
+#      define LS_EXPORT
+#    else
+#      define LS_EXPORT __declspec(dllexport)
+#    endif
+#  elif defined(__GNUC__) || defined(__clang__)
+#    define LS_EXPORT __attribute__((visibility("default")))
+#  else
+#    define LS_EXPORT
+#  endif
+#endif
+
 /* Forward declaration to avoid forcing sqlite3.h on non-SQLite callers */
 struct sqlite3;
 
 /* Public exported C API */
-int      lockscope_install(const char *base_vfs_name, int make_default);
-void     lockscope_set_context(const char *sql, uint64_t token);
-void     lockscope_clear_context(void);
-int      lockscope_tag_connection(struct sqlite3 *db, const char *tag);
-int      lockscope_note_error(struct sqlite3 *db, int rc, const char *msg);
-uint32_t lockscope_conn_id(struct sqlite3 *db);
-void     lockscope_flush(void);
-void     lockscope_get_stats(ls_stats *out);
-void     lockscope_shutdown(void);
+LS_EXPORT int      lockscope_install(const char *base_vfs_name, int make_default);
+LS_EXPORT void     lockscope_set_context(const char *sql, uint64_t token);
+LS_EXPORT void     lockscope_clear_context(void);
+LS_EXPORT int      lockscope_tag_connection(struct sqlite3 *db, const char *tag);
+LS_EXPORT int      lockscope_note_error(struct sqlite3 *db, int rc, const char *msg);
+LS_EXPORT uint32_t lockscope_conn_id(struct sqlite3 *db);
+LS_EXPORT void     lockscope_flush(void);
+LS_EXPORT void     lockscope_get_stats(ls_stats *out);
+LS_EXPORT void     lockscope_shutdown(void);
 
 #ifdef __cplusplus
 }

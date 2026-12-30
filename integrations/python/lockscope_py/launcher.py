@@ -55,7 +55,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     )
     parser.add_argument("--dir", dest="trace_dir", default=None, help="Trace output root directory")
     parser.add_argument("--run-id", default=None, help="Run ID subdirectory")
-    parser.add_argument("--lib", dest="lib_path", default=None, help="Path to liblockscope.so")
+    parser.add_argument(
+        "--lib",
+        dest="lib_path",
+        default=None,
+        help="Path to LockScope native library (liblockscope.so / .dylib / lockscope.dll)",
+    )
     parser.add_argument("cmd", nargs=argparse.REMAINDER, help="Script/args to execute after --")
     args = parser.parse_args(list(argv) if argv is not None else None)
 

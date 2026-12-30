@@ -1,0 +1,157 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build-and-test:
+    name: Test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up Java 21
+        if: runner.os != 'Windows'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      # --- Linux (Ubuntu) ---
+      - name: Build native library and static archive (Linux)
+        if: runner.os == 'Linux'
+        run: make all
+
+      - name: Run contract, C, and regression tests (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          make test-contract
+          make test-c
+          make test-regress
+
+      - name: Run Python unit, UI, and remediation tests (Linux)
+        if: runner.os == 'Linux'
+        run: PYTHONPATH=analyzer:integrations/python:. python3 -m unittest discover -s tests/py -p "test_*.py" -v
+
+      - name: Run Python integration and ordering tests (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          make test-py-int
+          make test-ordering
+
+      - name: Run crash-recovery E2E test (Linux)
+        if: runner.os == 'Linux'
+        run: PYTHONPATH=analyzer:integrations/python:. python3 -m unittest tests/e2e/test_crash_recovery.py -v
+
+      - name: Fetch sqlite-jdbc and run Java tests (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          bash integrations/java/fetch-driver.sh
+          make test-java
+
+      # --- macOS ---
+      - name: Configure and build with CMake (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          cmake -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --parallel
+
+      - name: Run C tests (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          if ctest --test-dir build -N 2>/dev/null | grep -q "Total Tests: [1-9]"; then
+            ctest --test-dir build --output-on-failure
+          else
+            for t in t_contract t_vfs_basic t_corr t_events t_ring t_walpeek; do
+              if [ -x "build/$t" ]; then
+                echo "=== RUN $t ==="
+                "./build/$t"
+              fi
+            done
+          fi
+
+      - name: Run Python unit, UI, remediation, and integration tests (macOS)
+        if: runner.os == 'macOS'
+        run: PYTHONPATH=analyzer:integrations/python:. python3 -m unittest discover -s tests/py -p "test_*.py" -v
+
+      - name: Run crash-recovery E2E test (macOS)
+        if: runner.os == 'macOS'
+        run: PYTHONPATH=analyzer:integrations/python:. python3 -m unittest tests/e2e/test_crash_recovery.py -v
+
+      - name: Fetch sqlite-jdbc and run Java tests (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          bash integrations/java/fetch-driver.sh
+          bash integrations/java/run.sh --test
+
+      # --- Windows ---
+      - name: Configure and build with CMake (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          cmake -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --config Release --parallel
+
+      - name: Run C tests (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ctestOut = ctest --test-dir build -C Release -N 2>&1 | Out-String
+          if ($ctestOut -match "Total Tests:\s+[1-9]") {
+            ctest --test-dir build -C Release --output-on-failure
+          } else {
+            foreach ($t in @("t_contract", "t_vfs_basic", "t_corr", "t_events", "t_ring", "t_walpeek")) {
+              $exe = "build\Release\$t.exe"
+              if (Test-Path $exe) {
+                Write-Host "=== RUN $t ==="
+                & $exe
+                if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+              }
+            }
+          }
+
+      - name: Run Python unit, UI, remediation, and integration tests (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $env:PYTHONPATH = "analyzer;integrations\python;."
+          python -m unittest discover -s tests/py -p "test_*.py" -v
+
+      - name: Run crash-recovery E2E test (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $env:PYTHONPATH = "analyzer;integrations\python;."
+          python -m unittest tests/e2e/test_crash_recovery.py -v
+
+  ubuntu-sanitizers:
+    name: Ubuntu (ASan + UBSan)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build and run C tests under ASan + UBSan
+        env:
+          ASAN_OPTIONS: "detect_leaks=0:halt_on_error=1"
+          UBSAN_OPTIONS: "print_stacktrace=1:halt_on_error=1"
+        run: |
+          make SAN=address all
+          make SAN=address test-contract
+          make SAN=address test-c

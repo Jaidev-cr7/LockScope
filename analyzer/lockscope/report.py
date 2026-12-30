@@ -12,6 +12,7 @@ from lockscope import __version__
 from lockscope.classify import AnalysisReport
 from lockscope.graph import export_dot, node_key_str
 from lockscope.model import ConnKey, OsHolder, REPORT_SCHEMA
+from lockscope.oslocks import get_os_lock_capability
 
 
 def _serialize_holder(holder: ConnKey | OsHolder, report: AnalysisReport) -> dict[str, Any]:
@@ -32,6 +33,45 @@ def _serialize_holder(holder: ConnKey | OsHolder, report: AnalysisReport) -> dic
         "pid": pinfo.pid if pinfo else 0,
         "tag": report.trace.conn_tags.get(holder, ""),
         "key": node_key_str(holder),
+    }
+
+
+def build_observability_summary(report: AnalysisReport) -> dict[str, Any]:
+    """Build structured degraded-observability and integrity summary for report.json & UI."""
+    trace = report.trace
+    integrity = trace.integrity
+    ambiguous_conns = [
+        {
+            "proc_id": proc_id,
+            "file_no": file_no,
+            "db_id": trace.file_db.get((proc_id, file_no), ""),
+            "candidate_conns": sorted(conns),
+        }
+        for (proc_id, file_no), conns in sorted(trace.ambiguous_files.items())
+    ]
+    return {
+        "dropped_events": integrity.dropped,
+        "blind_windows": [
+            {
+                "proc_id": bw.proc_id,
+                "start_ns": bw.start_ns,
+                "end_ns": bw.end_ns,
+                "missing_seqs": bw.missing_seqs,
+                "reason": bw.reason,
+            }
+            for bw in integrity.blind_windows
+        ],
+        "model_divergence": integrity.model_divergence,
+        "ordering_overlaps": integrity.ordering_overlaps,
+        "ambiguous_connections": ambiguous_conns,
+        "ambiguous_event_count": len(trace.ambiguous_events),
+        "wal_exclusive_no_shm": sorted(trace.wal_exclusive_no_shm_dbs),
+        "trace_v2_replaced": bool(trace.trace_v2_replaced_events),
+        "trace_v2_replaced_events": list(trace.trace_v2_replaced_events),
+        "ns_mismatch": any("pid_namespace_mismatch" in w for w in integrity.warnings),
+        "time_ns_drift": any("time_namespace_or_clock_drift" in w for w in integrity.warnings),
+        "os_lock_capability": get_os_lock_capability(),
+        "warnings": list(integrity.warnings),
     }
 
 
@@ -192,6 +232,7 @@ def report_to_dict(report: AnalysisReport) -> dict[str, Any]:
             "model_divergence": integrity.model_divergence,
             "ordering_overlaps": integrity.ordering_overlaps,
             "warnings": list(integrity.warnings),
+            "observability": build_observability_summary(report),
         },
         "waits": waits_out,
         "edges": edges_out,
@@ -396,6 +437,29 @@ def format_missing_text(report: AnalysisReport) -> str:
         lines.append(f"Non-clean Processes ({len(crashed)}):")
         for p in crashed:
             lines.append(f"  {p.proc_id} pid={p.pid} ended={p.ended}")
+    obs = build_observability_summary(report)
+    if obs["ambiguous_connections"]:
+        lines.append(f"Ambiguous Shared-Cache Connections ({len(obs['ambiguous_connections'])}):")
+        for item in obs["ambiguous_connections"]:
+            lines.append(
+                f"  proc={item['proc_id']} file_no={item['file_no']} db={item['db_id'] or 'unknown'} "
+                f"candidates={item['candidate_conns']}"
+            )
+    if obs["wal_exclusive_no_shm"]:
+        lines.append(f"WAL Exclusive Locking Mode (no -shm): {', '.join(obs['wal_exclusive_no_shm'])}")
+    if obs["trace_v2_replaced"]:
+        lines.append(
+            f"SQLite trace_v2 Replaced Suspected: {len(obs['trace_v2_replaced_events'])} notice(s) "
+            f"({', '.join(obs['trace_v2_replaced_events'])})"
+        )
+    if obs["ns_mismatch"]:
+        lines.append("PID Namespace Mismatch: detected (/proc/locks PID correlation degraded)")
+    if obs["time_ns_drift"]:
+        lines.append("Time Namespace / Clock Drift: detected (cross-process ordering tolerance exceeded)")
+    os_cap = obs["os_lock_capability"]
+    lines.append(f"OS Lock Capability: platform={os_cap['platform']} granularity={os_cap['granularity']}")
+    for lim in os_cap.get("limits", []):
+        lines.append(f"  limit: {lim}")
     if integ.warnings:
         lines.append("Warnings:")
         for w in integ.warnings:

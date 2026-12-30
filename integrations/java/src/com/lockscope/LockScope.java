@@ -11,6 +11,7 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -75,22 +76,58 @@ public final class LockScope {
     }
 
     /**
+     * Resolve the default platform-specific LockScope native library path under {@code repoRoot}:
+     * Linux: {@code build/liblockscope.so}, macOS: {@code build/liblockscope.dylib} (with .so fallback),
+     * Windows: {@code build/Release/lockscope.dll}, {@code build/Debug/lockscope.dll}, or {@code build/lockscope.dll}.
+     */
+    public static Path defaultLibraryPath(Path repoRoot) {
+        Objects.requireNonNull(repoRoot, "repoRoot must not be null");
+        Path build = repoRoot.toAbsolutePath().normalize().resolve("build");
+        String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
+        if (os.contains("mac") || os.contains("darwin")) {
+            Path dylib = build.resolve("liblockscope.dylib");
+            if (Files.isRegularFile(dylib)) {
+                return dylib;
+            }
+            Path so = build.resolve("liblockscope.so");
+            if (Files.isRegularFile(so)) {
+                return so;
+            }
+            return dylib;
+        }
+        if (os.contains("win")) {
+            Path[] candidates = new Path[] {
+                build.resolve("Release").resolve("lockscope.dll"),
+                build.resolve("Debug").resolve("lockscope.dll"),
+                build.resolve("lockscope.dll"),
+                build.resolve("Release").resolve("liblockscope.dll"),
+                build.resolve("Debug").resolve("liblockscope.dll"),
+                build.resolve("liblockscope.dll"),
+            };
+            for (Path cand : candidates) {
+                if (Files.isRegularFile(cand)) {
+                    return cand;
+                }
+            }
+            return build.resolve("lockscope.dll");
+        }
+        return build.resolve("liblockscope.so");
+    }
+
+    /**
      * Build a JDBC URL for the given database path.
      *
      * @param dbPath      Database file path
-     * @param useVfsParam If true, returns jdbc:sqlite:file:<encoded>?vfs=lockscope
+     * @param useVfsParam If true, returns jdbc:sqlite:file:... URI with ?vfs=lockscope
+     *                    (handles POSIX and Windows drive paths via Path.toUri())
      */
     public static String jdbcUrl(Path dbPath, boolean useVfsParam) {
-        String abs = dbPath.toAbsolutePath().normalize().toString();
+        Path normalized = dbPath.toAbsolutePath().normalize();
         if (!useVfsParam) {
-            return "jdbc:sqlite:" + abs;
+            return "jdbc:sqlite:" + normalized;
         }
-        String encoded = abs
-                .replace("%", "%25")
-                .replace("?", "%3F")
-                .replace("#", "%23")
-                .replace(" ", "%20");
-        return "jdbc:sqlite:file:" + encoded + "?vfs=lockscope";
+        String fileUri = normalized.toUri().toString();
+        return "jdbc:sqlite:" + fileUri + "?vfs=lockscope";
     }
 
     /**

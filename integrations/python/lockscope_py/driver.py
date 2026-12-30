@@ -6,6 +6,7 @@ import ctypes
 import os
 from pathlib import Path
 import sqlite3
+import sys
 import threading
 from typing import Any, Iterable, Optional
 from urllib.parse import quote
@@ -41,8 +42,28 @@ def _next_token() -> int:
         return _ctx_token_seq
 
 
+def _platform_lib_candidates(base_dir: Path) -> list[Path]:
+    """Return ordered native library candidate paths under base_dir for the current OS."""
+    build = base_dir / "build"
+    if sys.platform == "darwin":
+        return [
+            build / "liblockscope.dylib",
+            build / "liblockscope.so",
+        ]
+    if sys.platform == "win32":
+        return [
+            build / "Release" / "lockscope.dll",
+            build / "Debug" / "lockscope.dll",
+            build / "lockscope.dll",
+            build / "Release" / "liblockscope.dll",
+            build / "Debug" / "liblockscope.dll",
+            build / "liblockscope.dll",
+        ]
+    return [build / "liblockscope.so"]
+
+
 def find_library(lib_path: Optional[str | Path] = None) -> Path:
-    """Locate liblockscope.so via explicit argument, LOCKSCOPE_LIB env, or repo build/."""
+    """Locate the LockScope native library via explicit argument, LOCKSCOPE_LIB env, or repo build/."""
     candidates: list[Path] = []
     if lib_path is not None:
         candidates.append(Path(lib_path))
@@ -50,14 +71,22 @@ def find_library(lib_path: Optional[str | Path] = None) -> Path:
     if env_lib:
         candidates.append(Path(env_lib))
     repo_root = Path(__file__).resolve().parents[3]
-    candidates.append(repo_root / "build" / "liblockscope.so")
-    candidates.append(Path.cwd() / "build" / "liblockscope.so")
+    candidates.extend(_platform_lib_candidates(repo_root))
+    candidates.extend(_platform_lib_candidates(Path.cwd()))
 
+    seen: set[str] = set()
+    unique: list[Path] = []
     for cand in candidates:
+        key = str(cand)
+        if key not in seen:
+            seen.add(key)
+            unique.append(cand)
+
+    for cand in unique:
         if cand.is_file():
             return cand.resolve()
-    searched = ", ".join(str(c) for c in candidates)
-    raise FileNotFoundError(f"liblockscope.so not found (searched: {searched})")
+    searched = ", ".join(str(c) for c in unique)
+    raise FileNotFoundError(f"LockScope native library not found (searched: {searched})")
 
 
 def is_installed() -> bool:
@@ -352,8 +381,8 @@ def _build_vfs_uri(database: str | Path, vfs: str) -> str:
     if raw.startswith("file:"):
         sep = "&" if "?" in raw else "?"
         return f"{raw}{sep}vfs={quote(vfs)}"
-    resolved = str(Path(raw).resolve())
-    return f"file:{quote(resolved, safe='/')}?vfs={quote(vfs)}"
+    uri = Path(raw).resolve().as_uri()
+    return f"{uri}?vfs={quote(vfs)}"
 
 
 def connect(

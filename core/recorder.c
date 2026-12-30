@@ -5,45 +5,14 @@
 
 #include "internal.h"
 
-#include <errno.h>
-#include <fcntl.h>
 #include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/mman.h>
-#include <sys/stat.h>
-#include <sys/syscall.h>
-#include <sys/types.h>
-#include <time.h>
-#include <unistd.h>
 
 /* ============================================================================
- * Time, TID, FNV-1a, and self-contained SHA-1 (no OpenSSL dependency)
+ * FNV-1a and self-contained SHA-1 (no OpenSSL dependency)
  * ============================================================================ */
-
-static __thread uint32_t tls_tid = 0;
-
-uint64_t ls_mono_ns(void) {
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (uint64_t)ts.tv_sec * 1000000000ULL + (uint64_t)ts.tv_nsec;
-}
-
-uint64_t ls_real_ns(void) {
-    struct timespec ts;
-    clock_gettime(CLOCK_REALTIME, &ts);
-    return (uint64_t)ts.tv_sec * 1000000000ULL + (uint64_t)ts.tv_nsec;
-}
-
-uint32_t ls_gettid(void) {
-    uint32_t t = tls_tid;
-    if (__builtin_expect(t == 0, 0)) {
-        t = (uint32_t)syscall(SYS_gettid);
-        tls_tid = t;
-    }
-    return t;
-}
 
 uint64_t ls_fnv1a_64(const void *data, size_t len) {
     const uint8_t *p = (const uint8_t *)data;
@@ -149,37 +118,23 @@ static uint32_t normalize_ring_cells(uint32_t n) {
 int ls_ring_init(ls_ring *r, uint32_t cell_count, const char *file_path,
                  const char *proc_id, uint64_t boot_mono_ns, uint64_t pid) {
     memset(r, 0, sizeof(*r));
-    r->fd = -1;
     cell_count = normalize_ring_cells(cell_count);
     size_t sz = sizeof(ls_ring_hdr) + (size_t)cell_count * sizeof(ls_cell);
 
-    void *mem = MAP_FAILED;
+    int mapped = -1;
     if (file_path && file_path[0]) {
-        int fd = open(file_path, O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
-        if (fd >= 0) {
-            if (ftruncate(fd, (off_t)sz) == 0) {
-                mem = mmap(NULL, sz, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
-            }
-            if (mem == MAP_FAILED) {
-                close(fd);
-                unlink(file_path);
-            } else {
-                r->fd = fd;
-                snprintf(r->path, sizeof(r->path), "%s", file_path);
-            }
+        mapped = ls_ring_map_file(file_path, sz, &r->map);
+    }
+    if (mapped != 0) {
+        if (ls_ring_map_anon(sz, &r->map) != 0) {
+            return -1;
         }
     }
-    if (mem == MAP_FAILED) {
-        mem = mmap(NULL, sz, PROT_READ | PROT_WRITE,
-                   MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-        if (mem == MAP_FAILED) return -1;
-    }
 
-    r->hdr = (ls_ring_hdr *)mem;
-    r->cells = (ls_cell *)((char *)mem + sizeof(ls_ring_hdr));
+    r->hdr = (ls_ring_hdr *)r->map.addr;
+    r->cells = (ls_cell *)((char *)r->map.addr + sizeof(ls_ring_hdr));
     r->cell_count = cell_count;
     r->mask = cell_count - 1u;
-    r->mmap_sz = sz;
 
     memset(r->hdr, 0, sizeof(ls_ring_hdr));
     r->hdr->magic = LOCKSCOPE_RING_MAGIC;
@@ -205,20 +160,9 @@ int ls_ring_init(ls_ring *r, uint32_t cell_count, const char *file_path,
 
 void ls_ring_destroy(ls_ring *r, int unlink_file) {
     if (!r) return;
-    if (r->hdr && r->mmap_sz > 0) {
-        munmap(r->hdr, r->mmap_sz);
-    }
-    if (r->fd >= 0) {
-        close(r->fd);
-        r->fd = -1;
-    }
-    if (unlink_file && r->path[0]) {
-        unlink(r->path);
-    }
+    ls_ring_unmap(&r->map, unlink_file);
     r->hdr = NULL;
     r->cells = NULL;
-    r->mmap_sz = 0;
-    r->path[0] = '\0';
 }
 
 int ls_ring_enqueue(ls_ring *r, const ls_event *ev) {
@@ -274,88 +218,6 @@ uint32_t ls_ring_fill(const ls_ring *r) {
 }
 
 /* ============================================================================
- * Process Identity & Directory Helpers
- * ============================================================================ */
-
-static void read_file_trimmed(const char *path, char *buf, size_t cap) {
-    buf[0] = '\0';
-    int fd = open(path, O_RDONLY | O_CLOEXEC);
-    if (fd < 0) return;
-    ssize_t n = read(fd, buf, cap - 1);
-    close(fd);
-    if (n <= 0) {
-        buf[0] = '\0';
-        return;
-    }
-    buf[n] = '\0';
-    while (n > 0 && (buf[n - 1] == '\n' || buf[n - 1] == '\r' || buf[n - 1] == ' ')) {
-        buf[--n] = '\0';
-    }
-}
-
-static uint64_t read_self_start_ticks(void) {
-    char buf[1024];
-    read_file_trimmed("/proc/self/stat", buf, sizeof(buf));
-    char *rparen = strrchr(buf, ')');
-    if (!rparen) return 0;
-    /* Field 2 ends at ')'. Field 3 starts after ") ". Field 22 is the 20th field after ')'. */
-    char *p = rparen + 1;
-    int field = 2;
-    while (*p) {
-        while (*p == ' ') p++;
-        if (!*p) break;
-        field++;
-        if (field == 22) {
-            return strtoull(p, NULL, 10);
-        }
-        while (*p && *p != ' ') p++;
-    }
-    return 0;
-}
-
-static void read_self_argv0(char *buf, size_t cap) {
-    buf[0] = '\0';
-    int fd = open("/proc/self/cmdline", O_RDONLY | O_CLOEXEC);
-    if (fd < 0) return;
-    ssize_t n = read(fd, buf, cap - 1);
-    close(fd);
-    if (n <= 0) {
-        buf[0] = '\0';
-        return;
-    }
-    buf[n] = '\0';
-    /* cmdline is NUL-separated; buf now holds argv[0]. */
-}
-
-static int mkdir_p(const char *path) {
-    char tmp[PATH_MAX];
-    snprintf(tmp, sizeof(tmp), "%s", path);
-    size_t len = strlen(tmp);
-    while (len > 1 && tmp[len - 1] == '/') tmp[--len] = '\0';
-    for (char *p = tmp + 1; *p; p++) {
-        if (*p == '/') {
-            *p = '\0';
-            if (mkdir(tmp, 0700) != 0 && errno != EEXIST) return -1;
-            *p = '/';
-        }
-    }
-    if (mkdir(tmp, 0700) != 0 && errno != EEXIST) return -1;
-    return 0;
-}
-
-static void write_all(int fd, const char *buf, size_t len) {
-    size_t off = 0;
-    while (off < len) {
-        ssize_t n = write(fd, buf + off, len - off);
-        if (n < 0) {
-            if (errno == EINTR) continue;
-            break;
-        }
-        off += (size_t)n;
-    }
-}
-
-/* ============================================================================
  * Global Process Recorder
  * ============================================================================ */
 
@@ -363,12 +225,12 @@ typedef struct ls_recorder_state {
     _Atomic int      active;       /* 1 = running, 0 = stopped */
     _Atomic int      stop_req;
     _Atomic int      flush_req;
-    pthread_mutex_t  init_mu;
-    pthread_t        flusher;
+    ls_mutex_t       init_mu;
+    ls_thread_t      flusher;
     int              flusher_started;
     int              atfork_registered;
     int              atexit_registered;
-    int              jsonl_fd;
+    ls_fd_t          jsonl_fd;
     char             proc_id[16];
     char             run_dir[PATH_MAX];
     char             base_vfs[128];
@@ -387,11 +249,11 @@ static ls_recorder_state g_rec = {
     .active = 0,
     .stop_req = 0,
     .flush_req = 0,
-    .init_mu = PTHREAD_MUTEX_INITIALIZER,
+    .init_mu = LS_MUTEX_INITIALIZER,
     .flusher_started = 0,
     .atfork_registered = 0,
     .atexit_registered = 0,
-    .jsonl_fd = -1,
+    .jsonl_fd = LS_INVALID_FD,
 };
 
 #define FLUSH_BUF_SIZE (256u * 1024u)
@@ -407,7 +269,7 @@ static uint32_t drain_batch(char *out_buf, size_t out_cap,
 
     while (drained < 4096 && ls_ring_dequeue(&g_rec.ring, &ev)) {
         if (used + 4200 > out_cap) {
-            write_all(g_rec.jsonl_fd, out_buf, used);
+            ls_write_all(g_rec.jsonl_fd, out_buf, used);
             used = 0;
         }
         size_t n = ls_json_format_event(out_buf + used, out_cap - used,
@@ -422,7 +284,7 @@ static uint32_t drain_batch(char *out_buf, size_t out_cap,
     uint64_t di = atomic_load_explicit(&g_rec.dropped_cls[LS_CLS_INFO], memory_order_relaxed);
     if (dl > *last_drop_lock || dc > *last_drop_ctx || di > *last_drop_info) {
         if (used + 512 > out_cap) {
-            write_all(g_rec.jsonl_fd, out_buf, used);
+            ls_write_all(g_rec.jsonl_fd, out_buf, used);
             used = 0;
         }
         uint64_t now = ls_mono_ns();
@@ -430,7 +292,7 @@ static uint32_t drain_batch(char *out_buf, size_t out_cap,
         uint64_t lseq = atomic_load_explicit(&g_rec.drop_last_seq, memory_order_relaxed);
         uint64_t seq = atomic_fetch_add_explicit(&g_rec.seq, 1, memory_order_relaxed);
         size_t n = ls_json_format_drop_report(
-            out_buf + used, out_cap - used, g_rec.proc_id, seq, now, ls_gettid(),
+            out_buf + used, out_cap - used, g_rec.proc_id, seq, now, ls_get_tid(),
             fseq, lseq, dl - *last_drop_lock, dc - *last_drop_ctx,
             di - *last_drop_info, *last_drop_ts);
         used += n;
@@ -441,7 +303,7 @@ static uint32_t drain_batch(char *out_buf, size_t out_cap,
     }
 
     if (used > 0) {
-        write_all(g_rec.jsonl_fd, out_buf, used);
+        ls_write_all(g_rec.jsonl_fd, out_buf, used);
         atomic_fetch_add_explicit(&g_rec.flushes, 1, memory_order_relaxed);
     }
 
@@ -479,9 +341,9 @@ static void *flusher_main(void *arg) {
             uint64_t drp = atomic_load_explicit(&g_rec.events_dropped, memory_order_relaxed);
             char sbuf[512];
             size_t n = ls_json_format_recorder_stats(
-                sbuf, sizeof(sbuf), g_rec.proc_id, seq, now, ls_gettid(),
+                sbuf, sizeof(sbuf), g_rec.proc_id, seq, now, ls_get_tid(),
                 fill, enq, deq, drp, max_flush_us);
-            write_all(g_rec.jsonl_fd, sbuf, n);
+            ls_write_all(g_rec.jsonl_fd, sbuf, n);
             max_flush_us = 0;
             last_stats_ts = now;
         }
@@ -496,10 +358,7 @@ static void *flusher_main(void *arg) {
         }
 
         uint32_t ms = g_ls_cfg.flush_ms ? g_ls_cfg.flush_ms : 5;
-        struct timespec req;
-        req.tv_sec = ms / 1000u;
-        req.tv_nsec = (long)(ms % 1000u) * 1000000L;
-        clock_nanosleep(CLOCK_MONOTONIC, 0, &req, NULL);
+        ls_sleep_ms(ms);
     }
 
     /* Final drain before exiting */
@@ -520,7 +379,7 @@ static void atexit_handler(void) {
 }
 
 static void atfork_child_handler(void) {
-    tls_tid = 0; /* Force fresh gettid() in child */
+    ls_reset_tid_cache(); /* Force fresh TID in child */
     if (!atomic_load_explicit(&g_rec.active, memory_order_acquire)) {
         return;
     }
@@ -531,14 +390,14 @@ static void atfork_child_handler(void) {
 
     /* Detach from parent's ring & fd without unlinking parent's files or joining dead thread */
     ls_ring_destroy(&g_rec.ring, 0);
-    if (g_rec.jsonl_fd >= 0) {
-        close(g_rec.jsonl_fd);
-        g_rec.jsonl_fd = -1;
+    if (g_rec.jsonl_fd != LS_INVALID_FD) {
+        ls_close_fd(g_rec.jsonl_fd);
+        g_rec.jsonl_fd = LS_INVALID_FD;
     }
     g_rec.flusher_started = 0;
     atomic_store_explicit(&g_rec.active, 0, memory_order_release);
     atomic_store_explicit(&g_rec.stop_req, 0, memory_order_release);
-    pthread_mutex_init(&g_rec.init_mu, NULL);
+    ls_mutex_init(&g_rec.init_mu);
 
     ls_vfs_reset_after_fork();
     ls_correlate_reset_after_fork();
@@ -550,23 +409,21 @@ static void atfork_child_handler(void) {
 int ls_recorder_init(const char *base_vfs_name, const char *inherited_from) {
     if (g_ls_cfg.mode != LS_MODE_RECORD) return 0;
 
-    pthread_mutex_lock(&g_rec.init_mu);
+    ls_mutex_lock(&g_rec.init_mu);
     if (atomic_load_explicit(&g_rec.active, memory_order_acquire)) {
-        pthread_mutex_unlock(&g_rec.init_mu);
+        ls_mutex_unlock(&g_rec.init_mu);
         return 0;
     }
 
-    char boot_id[128];
-    read_file_trimmed("/proc/sys/kernel/random/boot_id", boot_id, sizeof(boot_id));
-    if (!boot_id[0]) snprintf(boot_id, sizeof(boot_id), "unknown-boot");
+    ls_proc_identity ident;
+    ls_get_proc_identity(&ident);
 
-    uint32_t pid = (uint32_t)getpid();
-    uint32_t ppid = (uint32_t)getppid();
-    uint64_t start_ticks = read_self_start_ticks();
+    uint32_t pid = ls_get_pid();
+    uint32_t ppid = ls_get_ppid();
 
     char id_input[256];
     int id_len = snprintf(id_input, sizeof(id_input), "%s|%u|%" PRIu64,
-                          boot_id, pid, start_ticks);
+                          ident.boot_id, pid, ident.start_ticks);
     size_t id_use = (id_len < 0) ? 0
                   : ((size_t)id_len >= sizeof(id_input) ? sizeof(id_input) - 1 : (size_t)id_len);
     char sha_hex[41];
@@ -576,54 +433,51 @@ int ls_recorder_init(const char *base_vfs_name, const char *inherited_from) {
     g_rec.pid = pid;
 
     snprintf(g_rec.base_vfs, sizeof(g_rec.base_vfs), "%s",
-             (base_vfs_name && base_vfs_name[0]) ? base_vfs_name : "unix");
+             (base_vfs_name && base_vfs_name[0]) ? base_vfs_name : LS_DEFAULT_BASE_VFS);
 
     /* Determine run directory */
     char run_id[128];
     if (g_ls_cfg.run_id[0]) {
         snprintf(run_id, sizeof(run_id), "%s", g_ls_cfg.run_id);
     } else {
-        time_t now_t = time(NULL);
-        struct tm gmt;
-        gmtime_r(&now_t, &gmt);
-        snprintf(run_id, sizeof(run_id), "%04d%02d%02dT%02d%02d%02dZ-%.4s",
-                 gmt.tm_year + 1900, gmt.tm_mon + 1, gmt.tm_mday,
-                 gmt.tm_hour, gmt.tm_min, gmt.tm_sec, g_rec.proc_id);
+        char stamp[20];
+        ls_format_utc_stamp(stamp);
+        snprintf(run_id, sizeof(run_id), "%s-%.4s", stamp, g_rec.proc_id);
     }
     const char *base_dir = g_ls_cfg.dir[0] ? g_ls_cfg.dir : "./lockscope-traces";
-    if ((size_t)snprintf(g_rec.run_dir, sizeof(g_rec.run_dir), "%.*s/%s",
+    if ((size_t)snprintf(g_rec.run_dir, sizeof(g_rec.run_dir), "%.*s%c%s",
                          (int)(sizeof(g_rec.run_dir) - sizeof(run_id) - 2),
-                         base_dir, run_id) >= sizeof(g_rec.run_dir)) {
-        pthread_mutex_unlock(&g_rec.init_mu);
+                         base_dir, LS_PATH_SEP, run_id) >= sizeof(g_rec.run_dir)) {
+        ls_mutex_unlock(&g_rec.init_mu);
         return -1;
     }
-    if (mkdir_p(g_rec.run_dir) != 0) {
-        pthread_mutex_unlock(&g_rec.init_mu);
+    if (ls_mkdir_p(g_rec.run_dir) != 0) {
+        ls_mutex_unlock(&g_rec.init_mu);
         return -1;
     }
 
     char jsonl_path[PATH_MAX];
     char ring_path[PATH_MAX];
-    if ((size_t)snprintf(jsonl_path, sizeof(jsonl_path), "%.*s/proc-%s.jsonl",
+    if ((size_t)snprintf(jsonl_path, sizeof(jsonl_path), "%.*s%cproc-%s.jsonl",
                          (int)(sizeof(jsonl_path) - 40),
-                         g_rec.run_dir, g_rec.proc_id) >= sizeof(jsonl_path)) {
-        pthread_mutex_unlock(&g_rec.init_mu);
+                         g_rec.run_dir, LS_PATH_SEP, g_rec.proc_id) >= sizeof(jsonl_path)) {
+        ls_mutex_unlock(&g_rec.init_mu);
         return -1;
     }
     if (g_ls_cfg.ring_file) {
-        if ((size_t)snprintf(ring_path, sizeof(ring_path), "%.*s/proc-%s.ring",
+        if ((size_t)snprintf(ring_path, sizeof(ring_path), "%.*s%cproc-%s.ring",
                              (int)(sizeof(ring_path) - 40),
-                             g_rec.run_dir, g_rec.proc_id) >= sizeof(ring_path)) {
-            pthread_mutex_unlock(&g_rec.init_mu);
+                             g_rec.run_dir, LS_PATH_SEP, g_rec.proc_id) >= sizeof(ring_path)) {
+            ls_mutex_unlock(&g_rec.init_mu);
             return -1;
         }
     } else {
         ring_path[0] = '\0';
     }
 
-    g_rec.jsonl_fd = open(jsonl_path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
-    if (g_rec.jsonl_fd < 0) {
-        pthread_mutex_unlock(&g_rec.init_mu);
+    g_rec.jsonl_fd = ls_open_append(jsonl_path);
+    if (g_rec.jsonl_fd == LS_INVALID_FD) {
+        ls_mutex_unlock(&g_rec.init_mu);
         return -1;
     }
 
@@ -632,9 +486,9 @@ int ls_recorder_init(const char *base_vfs_name, const char *inherited_from) {
 
     if (ls_ring_init(&g_rec.ring, g_ls_cfg.ring_cells, ring_path,
                      g_rec.proc_id, mono_ns, pid) != 0) {
-        close(g_rec.jsonl_fd);
-        g_rec.jsonl_fd = -1;
-        pthread_mutex_unlock(&g_rec.init_mu);
+        ls_close_fd(g_rec.jsonl_fd);
+        g_rec.jsonl_fd = LS_INVALID_FD;
+        ls_mutex_unlock(&g_rec.init_mu);
         return -1;
     }
 
@@ -649,18 +503,6 @@ int ls_recorder_init(const char *base_vfs_name, const char *inherited_from) {
     atomic_store_explicit(&g_rec.stop_req, 0, memory_order_release);
     atomic_store_explicit(&g_rec.flush_req, 0, memory_order_release);
 
-    /* Write proc_start directly as line 1 (seq=0) */
-    char pidns[128] = "unknown";
-    ssize_t nlink = readlink("/proc/self/ns/pid", pidns, sizeof(pidns) - 1);
-    if (nlink > 0) pidns[nlink] = '\0';
-
-    char exe[512] = "unknown";
-    nlink = readlink("/proc/self/exe", exe, sizeof(exe) - 1);
-    if (nlink > 0) exe[nlink] = '\0';
-
-    char argv0[256] = "unknown";
-    read_self_argv0(argv0, sizeof(argv0));
-
     const char *sq_ver = "unknown";
 #ifdef LOCKSCOPE_STATIC
     sq_ver = sqlite3_libversion();
@@ -673,26 +515,27 @@ int ls_recorder_init(const char *base_vfs_name, const char *inherited_from) {
     char start_line[8192];
     size_t slen = ls_json_format_proc_start(
         start_line, sizeof(start_line), g_rec.proc_id, 0, mono_ns, real_ns,
-        ls_gettid(), boot_id, pid, ppid, start_ticks, pidns, exe, argv0,
+        ls_get_tid(), ident.boot_id, pid, ppid, ident.start_ticks,
+        ident.pidns, ident.exe, ident.argv0,
         sq_ver, g_rec.base_vfs, g_rec.ring.cell_count, g_ls_cfg.flush_ms,
         "record", inherited_from);
-    write_all(g_rec.jsonl_fd, start_line, slen);
+    ls_write_all(g_rec.jsonl_fd, start_line, slen);
 
     if (!g_rec.atfork_registered) {
-        pthread_atfork(NULL, NULL, atfork_child_handler);
+        ls_atfork_register(atfork_child_handler);
         g_rec.atfork_registered = 1;
     }
     if (!g_rec.atexit_registered) {
-        atexit(atexit_handler);
+        ls_atexit_register(atexit_handler);
         g_rec.atexit_registered = 1;
     }
 
     atomic_store_explicit(&g_rec.active, 1, memory_order_release);
-    if (pthread_create(&g_rec.flusher, NULL, flusher_main, NULL) == 0) {
+    if (ls_thread_create(&g_rec.flusher, flusher_main, NULL) == 0) {
         g_rec.flusher_started = 1;
     }
 
-    pthread_mutex_unlock(&g_rec.init_mu);
+    ls_mutex_unlock(&g_rec.init_mu);
     return 0;
 }
 
@@ -735,8 +578,7 @@ void ls_recorder_flush(void) {
     for (int i = 0; i < 200; i++) {
         uint64_t deq = atomic_load_explicit(&g_rec.ring.deq_pos, memory_order_acquire);
         if (deq >= target) break;
-        struct timespec req = {0, 1000000L}; /* 1 ms */
-        clock_nanosleep(CLOCK_MONOTONIC, 0, &req, NULL);
+        ls_sleep_ms(1);
     }
 }
 
@@ -756,9 +598,9 @@ void ls_recorder_get_stats(ls_stats *out) {
 }
 
 void ls_recorder_shutdown(const char *reason) {
-    pthread_mutex_lock(&g_rec.init_mu);
+    ls_mutex_lock(&g_rec.init_mu);
     if (!atomic_load_explicit(&g_rec.active, memory_order_acquire)) {
-        pthread_mutex_unlock(&g_rec.init_mu);
+        ls_mutex_unlock(&g_rec.init_mu);
         return;
     }
 
@@ -766,7 +608,7 @@ void ls_recorder_shutdown(const char *reason) {
     atomic_store_explicit(&g_rec.stop_req, 1, memory_order_release);
 
     if (g_rec.flusher_started) {
-        pthread_join(g_rec.flusher, NULL);
+        ls_thread_join(g_rec.flusher);
         g_rec.flusher_started = 0;
     }
 
@@ -777,17 +619,17 @@ void ls_recorder_shutdown(const char *reason) {
     char end_line[1024];
     size_t elen = ls_json_format_proc_end(
         end_line, sizeof(end_line), g_rec.proc_id, seq, ls_mono_ns(),
-        ls_gettid(), reason ? reason : "shutdown", &st);
-    if (g_rec.jsonl_fd >= 0) {
-        write_all(g_rec.jsonl_fd, end_line, elen);
-        fsync(g_rec.jsonl_fd);
-        close(g_rec.jsonl_fd);
-        g_rec.jsonl_fd = -1;
+        ls_get_tid(), reason ? reason : "shutdown", &st);
+    if (g_rec.jsonl_fd != LS_INVALID_FD) {
+        ls_write_all(g_rec.jsonl_fd, end_line, elen);
+        ls_fsync_fd(g_rec.jsonl_fd);
+        ls_close_fd(g_rec.jsonl_fd);
+        g_rec.jsonl_fd = LS_INVALID_FD;
     }
 
     /* Delete ring file on clean shutdown */
     ls_ring_destroy(&g_rec.ring, 1);
-    pthread_mutex_unlock(&g_rec.init_mu);
+    ls_mutex_unlock(&g_rec.init_mu);
 }
 
 int ls_recorder_is_active(void) {
@@ -799,7 +641,7 @@ const char *ls_recorder_proc_id(void) {
 }
 
 uint32_t ls_recorder_pid(void) {
-    return g_rec.pid ? g_rec.pid : (uint32_t)getpid();
+    return g_rec.pid ? g_rec.pid : ls_get_pid();
 }
 
 __attribute__((destructor))

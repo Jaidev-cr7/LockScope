@@ -1,4 +1,4 @@
-"""End-to-end Python integration tests against host sqlite3 + build/liblockscope.so (T4-PY)."""
+"""End-to-end Python integration tests against host sqlite3 + LockScope native library (T4-PY)."""
 
 from __future__ import annotations
 
@@ -12,13 +12,21 @@ import tempfile
 import unittest
 import warnings
 
-from lockscope.classify import analyze_run
-from lockscope.ingest import ingest_traces
-
 ROOT = Path(__file__).resolve().parents[2]
-LIB_PATH = ROOT / "build" / "liblockscope.so"
 PY_INT_DIR = ROOT / "integrations" / "python"
 EXAMPLES_DIR = PY_INT_DIR / "examples"
+
+if str(PY_INT_DIR) not in sys.path:
+    sys.path.insert(0, str(PY_INT_DIR))
+
+from lockscope.classify import analyze_run
+from lockscope.ingest import ingest_traces
+from lockscope_py.driver import _build_vfs_uri, find_library
+
+try:
+    LIB_PATH: Path | None = find_library()
+except FileNotFoundError:
+    LIB_PATH = None
 
 
 def _run_py_snippet(code: str, *, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
@@ -44,8 +52,22 @@ def _base_env(trace_dir: Path, run_id: str) -> dict[str, str]:
     return env
 
 
-@unittest.skipUnless(LIB_PATH.exists(), f"{LIB_PATH} not built; run `make ext`")
+@unittest.skipUnless(
+    LIB_PATH is not None and LIB_PATH.exists(),
+    "LockScope native library not built; run `make ext` or CMake build",
+)
 class TestPythonIntegration(unittest.TestCase):
+    def test_vfs_uri_builder(self) -> None:
+        """Verify _build_vfs_uri produces RFC 8089 file:/// URIs and preserves existing file: URIs."""
+        with tempfile.TemporaryDirectory() as td:
+            db = Path(td) / "sub dir" / "test.db"
+            uri = _build_vfs_uri(db, "lockscope")
+            self.assertTrue(uri.startswith("file:///"), f"unexpected uri: {uri}")
+            self.assertTrue(uri.endswith("?vfs=lockscope"), f"unexpected uri: {uri}")
+            self.assertIn("sub%20dir", uri)
+
+            existing = _build_vfs_uri("file:///tmp/a.db?mode=ro", "lockscope")
+            self.assertEqual(existing, "file:///tmp/a.db?mode=ro&vfs=lockscope")
     def test_install_connect_ctx_e_and_app_error_busy(self) -> None:
         """Verify install(), connect(), conn_id, tag, ctx_level=E, app_error on BUSY, and trace callback warning."""
         with tempfile.TemporaryDirectory() as td:
@@ -187,8 +209,9 @@ lockscope_py.shutdown()
             self.assertEqual(warn_findings[0].subjects["blocker"]["tag"], "holder-writer")
 
     def test_mp_demo_spawn_and_fork(self) -> None:
-        """Run mp_demo.py with BOTH spawn and fork start methods and verify cross-process attribution."""
-        for method in ("spawn", "fork"):
+        """Run mp_demo.py with spawn (all OSes) and fork (POSIX only) and verify cross-process attribution."""
+        methods: tuple[str, ...] = ("spawn", "fork") if sys.platform != "win32" else ("spawn",)
+        for method in methods:
             with self.subTest(start_method=method), tempfile.TemporaryDirectory() as td:
                 tdir = Path(td)
                 env = _base_env(tdir / "traces", "mp-demo")

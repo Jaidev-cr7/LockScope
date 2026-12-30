@@ -136,11 +136,25 @@ def merge_traces(
         tol_ns = int(cfg.clock_skew_tol_ms * 1_000_000)
         if skew_ns > tol_ns:
             msg = (
-                f"clock offset skew between proc_starts is {skew_ns / 1_000_000:.2f}ms "
-                f"(exceeds tolerance {cfg.clock_skew_tol_ms:.1f}ms; possible time namespace)"
+                f"time_namespace_or_clock_drift: clock offset skew between proc_starts is "
+                f"{skew_ns / 1_000_000:.2f}ms (exceeds tolerance {cfg.clock_skew_tol_ms:.1f}ms; possible time namespace)"
             )
             warnings.append(msg)
             trace.integrity.warnings.append(msg)
+
+    # 2b. Check PID namespace mismatch across instrumented processes
+    pidns_vals = sorted({
+        pinfo.pidns
+        for pinfo in trace.processes.values()
+        if pinfo.instrumented and pinfo.pidns
+    })
+    if len(pidns_vals) > 1:
+        msg = (
+            f"pid_namespace_mismatch: instrumented processes span multiple PID namespaces "
+            f"({', '.join(pidns_vals)}); /proc/locks PID correlation may be degraded"
+        )
+        warnings.append(msg)
+        trace.integrity.warnings.append(msg)
 
     # 3. Deterministic k-way heap merge ordered by (t_eff, proc_idx, seq)
     sorted_proc_ids = sorted(trace.proc_streams.keys())

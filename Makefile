@@ -3,8 +3,36 @@ PYTHON  ?= python3
 SQLITE_DIR := third_party/sqlite-amalgamation-3550000
 BUILD   := build
 
-CFLAGS_BASE := -std=gnu11 -Wall -Wextra -Werror -O2 -g -fPIC -pthread -Iinclude -I$(SQLITE_DIR) -D_GNU_SOURCE
-LDFLAGS_BASE := -pthread -ldl -lm
+UNAME_S := $(shell uname -s)
+
+CORE_COMMON_SRCS := \
+	core/correlate.c \
+	core/ext_init.c \
+	core/io.c \
+	core/jsonw.c \
+	core/recorder.c \
+	core/vfs.c \
+	core/walpeek.c
+
+ifeq ($(UNAME_S),Darwin)
+  PLATFORM_SRC := core/platform_macos.c
+  EXT_SO       := $(BUILD)/liblockscope.dylib
+  SHARED_FLAGS := -dynamiclib -install_name @rpath/liblockscope.dylib
+  CFLAGS_BASE  := -std=gnu11 -Wall -Wextra -Werror -O2 -g -fPIC -pthread -Iinclude -I$(SQLITE_DIR)
+  LDFLAGS_BASE := -pthread -ldl -lm
+else ifneq (,$(findstring MINGW,$(UNAME_S))$(findstring MSYS,$(UNAME_S))$(findstring CYGWIN,$(UNAME_S)))
+  PLATFORM_SRC := core/platform_windows.c
+  EXT_SO       := $(BUILD)/lockscope.dll
+  SHARED_FLAGS := -shared
+  CFLAGS_BASE  := -std=gnu11 -Wall -Wextra -Werror -O2 -g -Iinclude -I$(SQLITE_DIR)
+  LDFLAGS_BASE := -lm
+else
+  PLATFORM_SRC := core/platform_linux.c
+  EXT_SO       := $(BUILD)/liblockscope.so
+  SHARED_FLAGS := -shared
+  CFLAGS_BASE  := -std=gnu11 -Wall -Wextra -Werror -O2 -g -fPIC -pthread -Iinclude -I$(SQLITE_DIR) -D_GNU_SOURCE
+  LDFLAGS_BASE := -pthread -ldl -lm
+endif
 
 ifeq ($(SAN),address)
   CFLAGS_SAN := -fsanitize=address,undefined -fno-omit-frame-pointer
@@ -20,15 +48,14 @@ endif
 CFLAGS  := $(CFLAGS_BASE) $(CFLAGS_SAN)
 LDFLAGS := $(LDFLAGS_BASE) $(LDFLAGS_SAN)
 
-CORE_SRCS := $(wildcard core/*.c)
+CORE_SRCS := $(CORE_COMMON_SRCS) $(PLATFORM_SRC)
 EXT_OBJS  := $(patsubst core/%.c,$(BUILD)/ext_%.o,$(CORE_SRCS))
 STAT_OBJS := $(patsubst core/%.c,$(BUILD)/stat_%.o,$(CORE_SRCS))
 
 SQLITE_OBJ := $(BUILD)/sqlite3.o
-EXT_SO     := $(BUILD)/liblockscope.so
 STATIC_LIB := $(BUILD)/liblockscope_static.a
 
-.PHONY: all ext static clean test test-contract test-c test-py test-py-int test-java test-regress test-passthrough test-ordering test-e2e test-stress bench-smoke bench eval demo docker-test
+.PHONY: all ext static clean test test-contract test-c test-remediations test-py test-py-int test-java test-regress test-passthrough test-ordering test-e2e test-stress bench-smoke bench eval demo docker-test
 
 all: ext static
 
@@ -38,17 +65,17 @@ $(BUILD):
 $(SQLITE_OBJ): $(SQLITE_DIR)/sqlite3.c | $(BUILD)
 	$(CC) -O2 -g -fPIC -pthread -DSQLITE_THREADSAFE=1 -DSQLITE_ENABLE_FTS5 -DSQLITE_ENABLE_JSON1 -DSQLITE_ENABLE_LOAD_EXTENSION=1 -DSQLITE_OMIT_DEPRECATED=0 -c $< -o $@
 
-$(BUILD)/ext_%.o: core/%.c include/lockscope.h core/internal.h | $(BUILD)
+$(BUILD)/ext_%.o: core/%.c include/lockscope.h core/internal.h core/platform.h | $(BUILD)
 	$(CC) $(CFLAGS) -c $< -o $@
 
-$(BUILD)/stat_%.o: core/%.c include/lockscope.h core/internal.h | $(BUILD)
+$(BUILD)/stat_%.o: core/%.c include/lockscope.h core/internal.h core/platform.h | $(BUILD)
 	$(CC) $(CFLAGS) -DLOCKSCOPE_STATIC=1 -c $< -o $@
 
 ext: $(EXT_SO)
 
 $(EXT_SO): $(EXT_OBJS) | $(BUILD)
 	@if [ -n "$(EXT_OBJS)" ]; then \
-	  $(CC) -shared $(CFLAGS_SAN) $(EXT_OBJS) -o $@ $(LDFLAGS); \
+	  $(CC) $(SHARED_FLAGS) $(CFLAGS_SAN) $(EXT_OBJS) -o $@ $(LDFLAGS); \
 	else \
 	  echo "No core/*.c sources yet"; \
 	fi
@@ -84,6 +111,9 @@ test-c: $(STATIC_LIB) $(EXT_SO) $(C_TEST_BINS)
 	    $$bin || exit 1; \
 	  fi; \
 	done
+
+test-remediations: $(BUILD)/t_remediations
+	$(BUILD)/t_remediations
 
 test-py:
 	@if [ -n "$(T)" ]; then \

@@ -89,6 +89,7 @@ class TraceBundle:
     db_map: dict[tuple[str, int], str] = field(default_factory=dict)
     file_db: dict[tuple[str, int], str] = field(default_factory=dict)
     file_conn: dict[tuple[str, int], int] = field(default_factory=dict)
+    file_conns: dict[tuple[str, int], list[int]] = field(default_factory=dict)
     conn_tags: dict[ConnKey, str] = field(default_factory=dict)
     sql_defs: dict[tuple[str, str], dict[str, Any]] = field(default_factory=dict)
     proc_streams: dict[str, list[Event]] = field(default_factory=dict)
@@ -96,6 +97,11 @@ class TraceBundle:
     integrity: IntegrityReport = field(default_factory=IntegrityReport)
     orphan_refs: list[EvRef] = field(default_factory=list)
     unknown_types: dict[str, int] = field(default_factory=dict)
+    ambiguous_files: dict[tuple[str, int], set[int]] = field(default_factory=dict)
+    ambiguous_events: list[EvRef] = field(default_factory=list)
+    db_locking_modes: dict[str, str] = field(default_factory=dict)
+    wal_exclusive_no_shm_dbs: set[str] = field(default_factory=set)
+    trace_v2_replaced_events: list[EvRef] = field(default_factory=list)
 
     def resolve_db_id(self, proc_id: str, db_no: int = 0, file_no: int = 0) -> Optional[str]:
         if db_no and (proc_id, db_no) in self.db_map:
@@ -572,9 +578,26 @@ def _finalize_process_stream(proc_id: str, events: list[Event], bundle: TraceBun
             file_no = int(raw["file_no"])
             db_no = int(raw["db_no"])
             bundle.file_conn[(proc_id, file_no)] = conn_no
+            conns_list = bundle.file_conns.setdefault((proc_id, file_no), [])
+            if conn_no not in conns_list:
+                conns_list.append(conn_no)
             db_id = bundle.db_map.get((proc_id, db_no))
             if db_id is not None:
                 bundle.file_db[(proc_id, file_no)] = db_id
+            if raw.get("shared_cache") or (proc_id, file_no) in bundle.ambiguous_files:
+                amb = bundle.ambiguous_files.setdefault((proc_id, file_no), set())
+                amb.update(conns_list)
+
+        elif t in ("lock", "unlock", "shm_lock", "chkres"):
+            if raw.get("conn_ambiguous"):
+                bundle.ambiguous_events.append(ev.ref)
+                file_no = int(raw.get("file_no", 0))
+                conn_no = int(raw.get("conn_no", 0))
+                if file_no:
+                    amb = bundle.ambiguous_files.setdefault((proc_id, file_no), set())
+                    amb.update(bundle.file_conns.get((proc_id, file_no), ()))
+                    if conn_no > 0:
+                        amb.add(conn_no)
 
         elif t == "conn_tag":
             conn_no = int(raw["conn_no"])
@@ -589,13 +612,25 @@ def _finalize_process_stream(proc_id: str, events: list[Event], bundle: TraceBun
             }
 
         elif t == "pragma":
-            name = str(raw.get("name", "")).lower()
-            arg = str(raw.get("arg", "")).lower()
-            if name == "journal_mode" and arg:
-                file_no = int(raw.get("file_no", 0))
-                db_id = bundle.file_db.get((proc_id, file_no))
-                if db_id and db_id in bundle.dbs:
+            raw_name = str(raw.get("name", "")).strip().lower()
+            arg = str(raw.get("arg", "")).strip().lower()
+            if "=" in raw_name and not arg:
+                name, arg = (part.strip() for part in raw_name.split("=", 1))
+            else:
+                name = raw_name
+            file_no = int(raw.get("file_no", 0))
+            db_no = int(raw.get("db_no", 0))
+            db_id = bundle.resolve_db_id(proc_id, db_no=db_no, file_no=file_no)
+            if db_id and arg:
+                if name == "journal_mode" and db_id in bundle.dbs:
                     bundle.dbs[db_id].journal_mode = arg
+                elif name == "locking_mode":
+                    bundle.db_locking_modes[db_id] = arg
+
+        elif t == "app_note":
+            note_text = str(raw.get("text", raw.get("note", raw.get("msg", ""))))
+            if "trace_v2_replaced_suspected" in note_text:
+                bundle.trace_v2_replaced_events.append(ev.ref)
 
         # Orphan reference check (EVENT_SCHEMA.md §5 rule 4)
         orphan = False
@@ -646,6 +681,24 @@ def ingest_traces(
 
     for proc_id, events in sorted(bundle.proc_streams.items()):
         _finalize_process_stream(proc_id, events, bundle)
+
+    # Post-ingest degraded observability checks
+    for db_id, dinfo in sorted(bundle.dbs.items()):
+        if dinfo.journal_mode.lower() == "wal" and bundle.db_locking_modes.get(db_id, "").lower() == "exclusive":
+            bundle.wal_exclusive_no_shm_dbs.add(db_id)
+
+    if bundle.ambiguous_files:
+        bundle.integrity.warnings.append(
+            f"shared_cache_conn_ambiguous: {len(bundle.ambiguous_files)} file handle(s) shared across connections"
+        )
+    if bundle.wal_exclusive_no_shm_dbs:
+        bundle.integrity.warnings.append(
+            f"wal_exclusive_no_shm: WAL mode with locking_mode=EXCLUSIVE on {', '.join(sorted(bundle.wal_exclusive_no_shm_dbs))}"
+        )
+    if bundle.trace_v2_replaced_events:
+        bundle.integrity.warnings.append(
+            f"trace_v2_replaced_suspected: SQL attribution may be incomplete ({len(bundle.trace_v2_replaced_events)} notice(s))"
+        )
 
     bundle.os_events.sort(key=lambda e: (e.t_eff, e.src, e.seq))
     return bundle

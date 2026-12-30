@@ -9,14 +9,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/stat.h>
-#include <sys/sysmacros.h>
-#include <unistd.h>
 
 static sqlite3_vfs  g_ls_vfs;
 static sqlite3_vfs *g_base_vfs = NULL;
 static int          g_vfs_registered = 0;
-static pthread_mutex_t g_vfs_mu = PTHREAD_MUTEX_INITIALIZER;
+static ls_mutex_t   g_vfs_mu = LS_MUTEX_INITIALIZER;
 
 /* Monotonic process-local file_no counter */
 static _Atomic uint32_t g_next_file_no = 1;
@@ -31,13 +28,13 @@ uint32_t ls_next_file_no(void) {
 
 #define LS_MAX_DBS 256
 
-static pthread_mutex_t g_db_mu = PTHREAD_MUTEX_INITIALIZER;
-static ls_db           g_dbs[LS_MAX_DBS];
-static uint32_t        g_db_count = 0;
+static ls_mutex_t g_db_mu = LS_MUTEX_INITIALIZER;
+static ls_db      g_dbs[LS_MAX_DBS];
+static uint32_t   g_db_count = 0;
 
 void ls_vfs_reset_after_fork(void) {
-    pthread_mutex_init(&g_db_mu, NULL);
-    pthread_mutex_init(&g_vfs_mu, NULL);
+    ls_mutex_init(&g_db_mu);
+    ls_mutex_init(&g_vfs_mu);
 }
 
 static uint32_t db_lookup_by_path_locked(const char *path) {
@@ -56,41 +53,38 @@ uint32_t ls_db_get_or_create(const char *path, int fd_hint, int *is_new,
     if (is_new) *is_new = 0;
     if (!path || !path[0]) return 0;
 
-    struct stat st;
-    if (stat(path, &st) != 0) {
+    ls_file_id fid;
+    if (ls_get_file_id(path, &fid) != 0 || !fid.valid) {
         return 0;
     }
 
-    uint64_t dev = (uint64_t)st.st_dev;
-    uint64_t ino = (uint64_t)st.st_ino;
-
-    pthread_mutex_lock(&g_db_mu);
+    ls_mutex_lock(&g_db_mu);
     for (uint32_t i = 0; i < g_db_count; i++) {
-        if (g_dbs[i].dev == dev && g_dbs[i].ino == ino) {
+        if (g_dbs[i].dev == fid.dev && g_dbs[i].ino == fid.ino) {
             g_dbs[i].nref++;
             if (out_db) *out_db = g_dbs[i];
             uint32_t id = g_dbs[i].db_no;
-            pthread_mutex_unlock(&g_db_mu);
+            ls_mutex_unlock(&g_db_mu);
             return id;
         }
     }
     if (g_db_count >= LS_MAX_DBS) {
-        pthread_mutex_unlock(&g_db_mu);
+        ls_mutex_unlock(&g_db_mu);
         return 0;
     }
 
     ls_db *d = &g_dbs[g_db_count++];
     d->db_no = g_db_count; /* 1-based */
-    d->dev = dev;
-    d->ino = ino;
-    d->maj = major(st.st_dev);
-    d->min = minor(st.st_dev);
+    d->dev = fid.dev;
+    d->ino = fid.ino;
+    d->maj = fid.major;
+    d->min = fid.minor;
     snprintf(d->path, sizeof(d->path), "%s", path);
     d->nref = 1;
     if (is_new) *is_new = 1;
     if (out_db) *out_db = *d;
     uint32_t id = d->db_no;
-    pthread_mutex_unlock(&g_db_mu);
+    ls_mutex_unlock(&g_db_mu);
     return id;
 }
 
@@ -106,20 +100,18 @@ static uint32_t db_lookup_for_sidecar(const char *path, const char *suffix) {
     memcpy(main_path, path, mlen);
     main_path[mlen] = '\0';
 
-    struct stat st;
-    if (stat(main_path, &st) == 0) {
-        uint64_t dev = (uint64_t)st.st_dev;
-        uint64_t ino = (uint64_t)st.st_ino;
-        pthread_mutex_lock(&g_db_mu);
+    ls_file_id fid;
+    if (ls_get_file_id(main_path, &fid) == 0 && fid.valid) {
+        ls_mutex_lock(&g_db_mu);
         for (uint32_t i = 0; i < g_db_count; i++) {
-            if (g_dbs[i].dev == dev && g_dbs[i].ino == ino) {
+            if (g_dbs[i].dev == fid.dev && g_dbs[i].ino == fid.ino) {
                 uint32_t id = g_dbs[i].db_no;
-                pthread_mutex_unlock(&g_db_mu);
+                ls_mutex_unlock(&g_db_mu);
                 return id;
             }
         }
         uint32_t id = db_lookup_by_path_locked(main_path);
-        pthread_mutex_unlock(&g_db_mu);
+        ls_mutex_unlock(&g_db_mu);
         return id;
     }
     return 0;
@@ -194,7 +186,7 @@ static int ls_vfs_open(sqlite3_vfs *pVfs, const char *zName,
     f->owner_pid = ls_recorder_pid();
     atomic_init(&f->conn, NULL);
     atomic_init(&f->bound_conns, 0);
-    pthread_mutex_init(&f->shm_mu, NULL);
+    ls_mutex_init(&f->shm_mu);
     atomic_init(&f->stat_reads, 0);
     atomic_init(&f->stat_writes, 0);
     atomic_init(&f->stat_bytes_r, 0);
@@ -377,14 +369,14 @@ static const char *ls_vfs_next_system_call(sqlite3_vfs *pVfs,
 
 int ls_vfs_register(const char *base_vfs_name, int make_default,
                     const char **out_base_name) {
-    pthread_mutex_lock(&g_vfs_mu);
+    ls_mutex_lock(&g_vfs_mu);
 
     if (g_vfs_registered) {
         if (make_default) {
             sqlite3_vfs_register(&g_ls_vfs, 1);
         }
-        if (out_base_name) *out_base_name = g_base_vfs ? g_base_vfs->zName : "unix";
-        pthread_mutex_unlock(&g_vfs_mu);
+        if (out_base_name) *out_base_name = g_base_vfs ? g_base_vfs->zName : LS_DEFAULT_BASE_VFS;
+        ls_mutex_unlock(&g_vfs_mu);
         return SQLITE_OK;
     }
 
@@ -398,10 +390,10 @@ int ls_vfs_register(const char *base_vfs_name, int make_default,
     sqlite3_vfs *base = sqlite3_vfs_find(req_base);
     if (base && strcmp(base->zName, LOCKSCOPE_VFS_NAME) == 0) {
         /* Avoid wrapping ourselves if already default */
-        base = sqlite3_vfs_find("unix");
+        base = sqlite3_vfs_find(LS_DEFAULT_BASE_VFS);
     }
     if (!base) {
-        pthread_mutex_unlock(&g_vfs_mu);
+        ls_mutex_unlock(&g_vfs_mu);
         return SQLITE_ERROR;
     }
 
@@ -439,6 +431,6 @@ int ls_vfs_register(const char *base_vfs_name, int make_default,
         g_vfs_registered = 1;
         if (out_base_name) *out_base_name = base->zName;
     }
-    pthread_mutex_unlock(&g_vfs_mu);
+    ls_mutex_unlock(&g_vfs_mu);
     return rc;
 }
