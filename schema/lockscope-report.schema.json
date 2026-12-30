@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "lockscope.report/1",
+  "title": "LockScope Analysis Report v1",
+  "type": "object",
+  "required": [
+    "schema", "generated_at", "lockscope_version", "inputs", "databases",
+    "integrity", "waits", "edges", "chains", "cycles", "findings", "os_evidence", "summary"
+  ],
+  "properties": {
+    "schema": { "const": "lockscope.report/1" },
+    "generated_at": { "type": "string" },
+    "lockscope_version": { "type": "string" },
+    "inputs": { "type": "object", "required": ["run_id", "processes"] },
+    "databases": { "type": "array" },
+    "integrity": {
+      "type": "object",
+      "required": ["events", "dropped", "gaps", "blind_windows", "model_divergence", "ordering_overlaps"]
+    },
+    "waits": { "type": "array" },
+    "edges": { "type": "array" },
+    "chains": { "type": "array" },
+    "cycles": { "type": "array" },
+    "findings": { "type": "array" },
+    "os_evidence": { "type": "array" },
+    "summary": { "type": "object", "required": ["waits", "max_wait_ms", "root_blockers"] }
+  }
+}

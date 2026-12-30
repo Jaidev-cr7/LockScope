@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "lockscope.gt/1",
+  "title": "LockScope Ground Truth Record v1",
+  "type": "object",
+  "required": ["v", "t", "ts"],
+  "properties": {
+    "v": { "const": 1 },
+    "t": {
+      "type": "string",
+      "enum": ["gt_run", "gt_worker", "gt_step", "gt_expect_wait", "gt_expect_none"]
+    },
+    "ts": { "type": "integer", "minimum": 0 }
+  },
+  "record_required_fields": {
+    "gt_run": ["scenario", "variant", "seed", "db_path", "journal_mode"],
+    "gt_worker": ["worker", "pid", "role", "conn_label"],
+    "gt_step": ["worker", "op"],
+    "gt_expect_wait": ["victim", "blockers", "blocker_kind", "cause", "min_wait_ms", "severity_expected"],
+    "gt_expect_none": ["reason"]
+  }
+}

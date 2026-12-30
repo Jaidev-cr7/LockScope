@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "lockscope.event/1",
+  "title": "LockScope Event Record v1",
+  "type": "object",
+  "required": ["v", "t", "seq", "ts", "te"],
+  "properties": {
+    "v": { "const": 1 },
+    "t": {
+      "type": "string",
+      "enum": [
+        "proc_start", "proc_end", "drop_report", "recorder_stats", "fork",
+        "db_open", "file_open", "file_close", "conn_open", "conn_bind", "conn_tag", "conn_close",
+        "lock", "unlock", "chkres", "shm_lock", "shm_map", "shm_unmap", "wal_peek",
+        "sleep", "sync", "delete", "pragma", "fcntl_busyhandler", "file_stats",
+        "sql_def", "stmt_start", "stmt_end", "txn", "app_error", "app_note",
+        "os_snapshot", "os_fcntl", "os_exit", "os_stop", "os_sql"
+      ]
+    },
+    "seq": { "type": "integer", "minimum": 0 },
+    "ts": { "type": "integer", "minimum": 0 },
+    "te": { "type": "integer", "minimum": 0 },
+    "p": { "type": "string", "minLength": 1 },
+    "src": { "type": "string", "enum": ["sampler", "flusher", "ebpf", "ebpf_proc"] },
+    "tid": { "type": "integer", "minimum": 0 },
+    "lvl_req": { "type": "string", "enum": ["NONE", "SHARED", "RESERVED", "PENDING", "EXCLUSIVE"] },
+    "lvl_before": { "type": "string", "enum": ["NONE", "SHARED", "RESERVED", "PENDING", "EXCLUSIVE"] },
+    "lvl_to": { "type": "string", "enum": ["NONE", "SHARED", "RESERVED", "PENDING", "EXCLUSIVE"] },
+    "role": { "type": "string", "enum": ["main_db", "wal", "journal", "super_journal", "temp", "other"] },
+    "ctx": { "type": "string", "enum": ["E", "S", "M", "N"] },
+    "txn": { "type": "string", "enum": ["NONE", "READ", "WRITE", "unk"] }
+  },
+  "record_required_fields": {
+    "proc_start": ["p", "boot_id", "pid", "start_ticks", "mono_ns", "real_ns", "ver", "sqlite_ver", "base_vfs", "mode"],
+    "proc_end": ["p", "reason", "events_emitted", "events_dropped"],
+    "drop_report": ["p", "first_seq", "last_seq", "counts"],
+    "db_open": ["p", "db_no", "db_id", "path", "dev", "ino"],
+    "file_open": ["p", "file_no", "db_no", "role", "flags", "rc"],
+    "file_close": ["p", "file_no", "db_no", "role", "rc"],
+    "conn_open": ["p", "conn_no", "tid_open"],
+    "conn_bind": ["p", "conn_no", "file_no", "db_no", "via"],
+    "conn_tag": ["p", "conn_no", "tag"],
+    "conn_close": ["p", "conn_no"],
+    "lock": ["p", "file_no", "db_no", "conn_no", "lvl_req", "lvl_before", "rc", "ok", "ctx"],
+    "unlock": ["p", "file_no", "db_no", "conn_no", "lvl_to", "lvl_before", "rc", "ctx"],
+    "chkres": ["p", "file_no", "db_no", "conn_no", "held", "rc"],
+    "shm_lock": ["p", "file_no", "db_no", "conn_no", "off", "n", "fl", "rc", "ok", "ctx", "shadow_shared", "shadow_excl"],
+    "shm_map": ["p", "file_no", "region", "sz", "extend", "rc"],
+    "shm_unmap": ["p", "file_no", "delete", "rc"],
+    "wal_peek": ["p", "file_no", "conn_no", "mx_frame", "n_backfill", "read_marks", "i_change", "torn"],
+    "sleep": ["p", "us"],
+    "sync": ["p", "file_no", "role", "flags", "rc"],
+    "delete": ["p", "path", "sync_dir", "rc"],
+    "pragma": ["p", "file_no", "conn_no", "name", "rc"],
+    "sql_def": ["p", "sql_id", "len", "truncated", "text"],
+    "stmt_start": ["p", "conn_no", "stmt_no", "sql_id", "txn", "active_after"],
+    "stmt_end": ["p", "conn_no", "stmt_no", "dur_ns", "txn", "active_after"],
+    "txn": ["p", "conn_no", "from", "to"],
+    "app_error": ["p", "rc"],
+    "os_snapshot": ["src", "db_id", "boot_id", "locks"],
+    "os_fcntl": ["src", "pid", "tid", "db_id", "file", "cmd", "l_type", "start", "len", "ret"]
+  }
+}
