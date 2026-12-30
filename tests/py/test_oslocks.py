@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
-import fcntl
 import os
 from pathlib import Path
 import struct
+import sys
 import tempfile
 import unittest
+
+try:
+    import fcntl
+except ImportError:
+    fcntl = None
 
 from lockscope.ingest import validate_record_fields
 from lockscope.oslocks import (
@@ -111,6 +116,10 @@ class TestOsLocksAndSampler(unittest.TestCase):
             self.assertEqual(meta["pid"], 99999999)
             self.assertGreaterEqual(len(gaps), 3)
 
+    @unittest.skipUnless(
+        sys.platform == "linux" and fcntl is not None,
+        "Linux /proc/locks live self-lock sampling test",
+    )
     def test_live_self_lock_sampling(self) -> None:
         """Acquire a real POSIX RESERVED byte-range lock and verify sample_db_locks() sees it."""
         with tempfile.TemporaryDirectory() as td:

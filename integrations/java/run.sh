@@ -133,7 +133,7 @@ PY
   echo "=== [4/4] VirtualThreadDemo (Java 21 virtual threads, connId attribution & model_divergence == 0) ==="
   LOCKSCOPE_MODE=record LOCKSCOPE_DIR="$TD/traces" LOCKSCOPE_RUN_ID=virtual_threads \
     LOCKSCOPE_DEFAULT_VFS=0 \
-    java -cp "$CP" VirtualThreadDemo "$LIB" "$TD/t4.db" true
+    java -Djdk.virtualThreadScheduler.parallelism=4 -cp "$CP" VirtualThreadDemo "$LIB" "$TD/t4.db" true
 
   PYTHONPATH="$ROOT/analyzer" python3 - "$TD/traces/virtual_threads" <<'PY'
 import json, subprocess, sys

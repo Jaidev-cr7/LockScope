@@ -65,7 +65,10 @@ public final class VirtualThreadDemo {
         });
 
         List<Thread> contenders = new ArrayList<>();
-        for (int i = 1; i <= 4; i++) {
+        // Launch 2 virtual-thread contenders: sqlite-jdbc's JNI busy_timeout wait pins
+        // a carrier thread in Java 21, so keeping contenders < carrier parallelism avoids
+        // starving vt-holder on 2-core CI runners while still exercising carrier migration.
+        for (int i = 1; i <= 2; i++) {
             final int workerIdx = i;
             String tag = "vt-contender-" + workerIdx;
             Thread vt = Thread.ofVirtual().name(tag).start(() -> {

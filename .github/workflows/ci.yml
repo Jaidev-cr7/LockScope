@@ -18,9 +18,18 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Set up Python
+        if: runner.os != 'macOS'
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+
+      - name: Set up Homebrew Python with SQLite load_extension (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          brew install python@3.12
+          PY_BIN="$(brew --prefix python@3.12)/libexec/bin"
+          echo "$PY_BIN" >> "$GITHUB_PATH"
+          "$PY_BIN/python3" -c "import sqlite3; c = sqlite3.connect(':memory:'); assert hasattr(c, 'enable_load_extension'), 'missing enable_load_extension'; print('macOS Python SQLite:', sqlite3.sqlite_version)"
 
       - name: Set up Java 21
         if: runner.os != 'Windows'
@@ -143,9 +152,18 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Set up Python
+        if: runner.os != 'macOS'
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+
+      - name: Set up Homebrew Python with SQLite load_extension (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          brew install python@3.12
+          PY_BIN="$(brew --prefix python@3.12)/libexec/bin"
+          echo "$PY_BIN" >> "$GITHUB_PATH"
+          "$PY_BIN/python3" -c "import sqlite3; c = sqlite3.connect(':memory:'); assert hasattr(c, 'enable_load_extension'), 'missing enable_load_extension'; print('macOS Python SQLite:', sqlite3.sqlite_version)"
 
       - name: Build and run C tests under ASan + UBSan
         env:
