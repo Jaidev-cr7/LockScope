@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "lockscope"
+version = "0.1.0"
+description = "Connection-level lock contention attribution and root-cause analysis for SQLite on Linux"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.scripts]
+lockscope = "lockscope.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["analyzer"]

@@ -1,0 +1,59 @@
+# Build outputs & compiled binaries
+build/
+*.o
+*.so
+*.a
+*.class
+integrations/java/build/
+
+# Downloaded reproducible dependencies (fetched via fetch-driver.sh)
+integrations/java/lib/*.jar
+integrations/java/lib/*.sha1
+
+# Python environments & caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Temporary SQLite databases & WAL/SHM/journal files
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+
+# Generated runtime traces, ring buffers & logs (curated examples/traces/ is preserved)
+lockscope-traces/
+*.ring
+*.recovered.jsonl
+*.log
+
+# Raw local benchmark outputs & temporary artifacts
+bench/results/
+spikes/
+
+# Local-only internal checklists, assessments & audit notes
+docs/ACCEPTANCE.md
+docs/LIMITATIONS.md
+docs/EBPF_ASSESSMENT.md
+RELEASE_GATE_AUDIT.md
+*_PLAN.md
+PROJECT_SPEC.md
+RISKS.md
+
+# IDE, OS & local environment / secrets
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+.env
+.env.*
+*.pem
+*.key
+*.secret
