@@ -1,0 +1,52 @@
+#!/usr/bin/env bpftrace
+/*
+ * LockScope eBPF fcntl(2) lock tracer (bpftrace v0.20+, Linux filelock tracepoint)
+ *
+ * Uses the kernel's dedicated `tracepoint:filelock:fcntl_setlk` tracepoint, which
+ * exposes `i_ino`, `s_dev`, `type` (F_RDLCK=0, F_WRLCK=1, F_UNLCK=2), `fl_start`,
+ * `fl_end`, and `ret` (0 or -EAGAIN) directly with zero pointer chasing and zero
+ * overhead on non-lock fcntl(2) syscalls.
+ *
+ * Usage (requires root / CAP_BPF + CAP_PERFMON):
+ *   sudo bpftrace ebpf/lockscope_fcntl.bt <db_ino> [shm_ino]
+ *
+ * Passing db_ino=0 traces all fcntl lock operations on the host (for debugging only).
+ * Uses CLOCK_MONOTONIC via nsecs(monotonic) to align with LockScope shim timestamps.
+ */
+
+BEGIN
+{
+  @seq = (uint64)0;
+}
+
+tracepoint:filelock:fcntl_setlk
+/$1 == 0 || (uint64)args->i_ino == (uint64)$1 || ($2 != 0 && (uint64)args->i_ino == (uint64)$2)/
+{
+  $now = nsecs(monotonic);
+  $ino = (uint64)args->i_ino;
+  $dev = (uint32)args->s_dev;
+  $maj = $dev >> 20;
+  $min = $dev & 0xfffff;
+  $lt = (int64)args->type;
+  $st = (int64)args->fl_start;
+  $en = (int64)args->fl_end;
+  $ln = ($en == 9223372036854775807 || $en < $st) ? 0 : ($en - $st + 1);
+  $ret = (int64)args->ret;
+  $seq = @seq;
+  @seq = $seq + 1;
+
+  $role = "other";
+  if ($1 != 0 && $ino == (uint64)$1) {
+    $role = "db";
+  } else if ($2 != 0 && $ino == (uint64)$2) {
+    $role = "shm";
+  }
+
+  printf("{\"v\":1,\"t\":\"os_fcntl\",\"seq\":%llu,\"ts\":%llu,\"te\":%llu,\"src\":\"ebpf\",\"pid\":%d,\"tid\":%d,\"comm\":\"%s\",\"db_id\":\"%u:%u:%llu\",\"file\":\"%s\",\"cmd\":6,\"l_type\":%lld,\"start\":%lld,\"len\":%lld,\"ret\":%lld}\n",
+         $seq, $now, $now, pid, tid, comm, $maj, $min, $ino, $role, $lt, $st, $ln, $ret);
+}
+
+END
+{
+  clear(@seq);
+}
