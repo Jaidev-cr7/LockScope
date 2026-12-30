@@ -31,6 +31,7 @@ from lockscope.report import (
     report_to_json,
 )
 from lockscope.sampler import LockSampler
+from lockscope.ui_server import serve_ui
 
 
 def _parse_duration_ms(val: str) -> float:
@@ -219,6 +220,10 @@ def _cmd_validate(args: argparse.Namespace) -> int:
     return 0 if all_ok else 1
 
 
+def _cmd_ui(args: argparse.Namespace) -> int:
+    return serve_ui(args.trace_dir, port=args.port, open_browser=not args.no_open)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="lockscope", description="LockScope SQLite lock contention analyzer")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -299,6 +304,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_val = sub.add_parser("validate", help="Validate JSONL trace file(s) against schema")
     p_val.add_argument("files", nargs="+")
     p_val.set_defaults(func=_cmd_validate)
+
+    p_ui = sub.add_parser("ui", help="Launch localhost-only browser Web UI for a trace directory")
+    p_ui.add_argument("trace_dir", help="Trace directory or JSONL trace file")
+    p_ui.add_argument("--port", type=int, default=8765, help="Localhost port (default: 8765)")
+    p_ui.add_argument("--no-open", action="store_true", help="Do not automatically open browser")
+    p_ui.set_defaults(func=_cmd_ui)
 
     return parser
 

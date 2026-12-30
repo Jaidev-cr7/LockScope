@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LockScope — SQLite Lock Contention Analyzer</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <!-- 1. Header & Actions -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">LS</div>
+        <div class="brand-text">
+          <div class="brand-title-row">
+            <h1>LockScope</h1>
+            <span id="version-badge" class="badge badge-muted">v0.1.0</span>
+            <span id="run-id-badge" class="badge badge-mono">loading…</span>
+          </div>
+          <p id="trace-dir-label" class="subtitle">Localhost-only SQLite lock contention analysis</p>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <button id="btn-reload" type="button" class="btn btn-secondary">Reload</button>
+        <button id="btn-export" type="button" class="btn btn-primary">Export report.json</button>
+      </div>
+    </header>
+
+    <!-- Overview KPIs -->
+    <section class="kpi-grid" aria-label="Overview KPIs">
+      <div class="kpi-card">
+        <div class="kpi-label">Incidents</div>
+        <div id="kpi-incidents" class="kpi-value">—</div>
+        <div id="kpi-incidents-sub" class="kpi-sub">warning / critical findings</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Longest Wait</div>
+        <div id="kpi-max-wait" class="kpi-value">—</div>
+        <div id="kpi-waits-sub" class="kpi-sub">0 waits observed</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Total Events</div>
+        <div id="kpi-events" class="kpi-value">—</div>
+        <div id="kpi-events-sub" class="kpi-sub">merged timeline</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Processes</div>
+        <div id="kpi-procs" class="kpi-value">—</div>
+        <div id="kpi-procs-sub" class="kpi-sub">instrumented / external</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Databases</div>
+        <div id="kpi-dbs" class="kpi-value">—</div>
+        <div id="kpi-dbs-sub" class="kpi-sub">journal modes</div>
+      </div>
+    </section>
+
+    <!-- 2. Trace Integrity & Reduced Observability Banner -->
+    <section id="integrity-banner" class="integrity-banner" aria-label="Trace Integrity and Observability"></section>
+
+    <!-- 3. Interactive Filter Bar -->
+    <section class="card filter-bar" aria-label="Interactive Filters">
+      <div class="filter-group">
+        <label for="filter-proc">Process</label>
+        <select id="filter-proc">
+          <option value="">All processes</option>
+        </select>
+      </div>
+      <div class="filter-group">
+        <label for="filter-conn">Connection</label>
+        <select id="filter-conn">
+          <option value="">All connections</option>
+        </select>
+      </div>
+      <div class="filter-group">
+        <label for="filter-resource">Lock Type / Resource</label>
+        <select id="filter-resource">
+          <option value="">All resources</option>
+        </select>
+      </div>
+      <div class="filter-group">
+        <label for="filter-severity">Severity</label>
+        <select id="filter-severity">
+          <option value="all">All severities</option>
+          <option value="critical">Critical</option>
+          <option value="warning">Warning</option>
+          <option value="info">Info</option>
+        </select>
+      </div>
+      <div class="filter-group filter-range">
+        <label for="filter-t-from">Time Range (ms)</label>
+        <div class="range-inputs">
+          <input id="filter-t-from" type="number" step="any" min="0" placeholder="From">
+          <span class="range-sep">–</span>
+          <input id="filter-t-to" type="number" step="any" min="0" placeholder="To">
+        </div>
+      </div>
+      <div class="filter-actions">
+        <button id="btn-reset-filters" type="button" class="btn btn-ghost">Reset</button>
+      </div>
+    </section>
+
+    <!-- 4. Interactive Gantt Timeline -->
+    <section class="card panel" aria-label="Connection, SQL, and Lock Timeline">
+      <div class="panel-header">
+        <div>
+          <h2>Connection / SQL / Lock Timeline</h2>
+          <p class="panel-sub">Hover any span for details; click to inspect event refs and SQL.</p>
+        </div>
+        <div class="timeline-controls">
+          <div class="legend">
+            <span class="legend-item"><i class="swatch swatch-shared"></i>SHARED / READ</span>
+            <span class="legend-item"><i class="swatch swatch-write"></i>RESERVED / PENDING / WRITE</span>
+            <span class="legend-item"><i class="swatch swatch-excl"></i>EXCLUSIVE</span>
+            <span class="legend-item"><i class="swatch swatch-wait"></i>WAIT</span>
+            <span class="legend-item"><i class="swatch swatch-inval"></i>STALE SNAPSHOT</span>
+          </div>
+          <label class="zoom-control" for="timeline-zoom">
+            <span>Zoom</span>
+            <input id="timeline-zoom" type="range" min="1" max="20" step="1" value="1">
+            <span id="timeline-zoom-val" class="mono">1×</span>
+          </label>
+        </div>
+      </div>
+      <div id="timeline-scroll" class="timeline-scroll">
+        <div id="timeline-container" class="svg-host"></div>
+      </div>
+      <div id="detail-drawer" class="detail-drawer hidden" aria-live="polite"></div>
+    </section>
+
+    <!-- 5. Blocking Graph + 6. Findings Split -->
+    <div class="main-grid">
+      <section class="card panel" aria-label="Waiter-to-Holder Blocking Graph">
+        <div class="panel-header">
+          <div>
+            <h2>Waiter-to-Holder Blocking Graph</h2>
+            <p class="panel-sub">Click a node to filter findings and timeline lanes.</p>
+          </div>
+          <div class="legend">
+            <span class="legend-item"><i class="line-solid"></i>blocked_by</span>
+            <span class="legend-item"><i class="line-dashed"></i>invalidated_by</span>
+            <span class="legend-item"><i class="swatch swatch-root"></i>Root blocker</span>
+          </div>
+        </div>
+        <div id="graph-container" class="svg-host graph-host"></div>
+      </section>
+
+      <section class="card panel" aria-label="Findings">
+        <div class="panel-header">
+          <div>
+            <h2>Findings</h2>
+            <p id="findings-count-sub" class="panel-sub">Observed facts separated from inferred causes</p>
+          </div>
+        </div>
+        <div id="findings-list" class="findings-list"></div>
+      </section>
+    </div>
+
+    <!-- 7. Connection & Process Explorer + Raw Events -->
+    <section class="card panel" aria-label="Connection and Process Explorer">
+      <div class="panel-header">
+        <div>
+          <h2>Connection &amp; Process Explorer</h2>
+          <p class="panel-sub">Processes, connections, databases, and paginated raw trace events.</p>
+        </div>
+        <div class="tabs" role="tablist">
+          <button type="button" class="tab active" data-tab="processes" role="tab" aria-selected="true">Processes</button>
+          <button type="button" class="tab" data-tab="connections" role="tab" aria-selected="false">Connections</button>
+          <button type="button" class="tab" data-tab="events" role="tab" aria-selected="false">Raw Events</button>
+        </div>
+      </div>
+
+      <div id="tab-processes" class="tab-panel active"></div>
+      <div id="tab-connections" class="tab-panel"></div>
+      <div id="tab-events" class="tab-panel">
+        <div class="events-toolbar">
+          <input id="events-conn-input" type="text" placeholder="Filter by connection or tag…">
+          <input id="events-type-input" type="text" placeholder="Filter by event type (e.g. lock, shm_lock)…">
+          <button id="btn-events-search" type="button" class="btn btn-secondary">Apply</button>
+          <div class="events-pager">
+            <button id="btn-events-prev" type="button" class="btn btn-ghost">Prev</button>
+            <span id="events-page-info" class="mono muted">0–0 of 0</span>
+            <button id="btn-events-next" type="button" class="btn btn-ghost">Next</button>
+          </div>
+        </div>
+        <div id="events-table-host"></div>
+      </div>
+    </section>
+  </div>
+
+  <div id="tooltip" class="tooltip hidden" role="tooltip"></div>
+  <script src="/static/app.js"></script>
+</body>
+</html>
