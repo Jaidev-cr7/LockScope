@@ -1,0 +1,436 @@
+{
+  "schema": "lockscope.report/1",
+  "generated_at": "2026-12-30T05:18:22.015798+00:00",
+  "lockscope_version": "0.1.0",
+  "inputs": {
+    "run_id": "wal_ckpt_starvation",
+    "processes": [
+      {
+        "proc_id": "6ca70039030e",
+        "pid": 9250,
+        "start_ticks": 775102,
+        "exe": "/usr/bin/python3.12",
+        "instrumented": true,
+        "ended": "clean",
+        "events_emitted": 142,
+        "events_dropped": 0
+      },
+      {
+        "proc_id": "790edd74ccad",
+        "pid": 9249,
+        "start_ticks": 775102,
+        "exe": "/usr/bin/python3.12",
+        "instrumented": true,
+        "ended": "clean",
+        "events_emitted": 349,
+        "events_dropped": 0
+      },
+      {
+        "proc_id": "891ca58346c2",
+        "pid": 9248,
+        "start_ticks": 775102,
+        "exe": "/usr/bin/python3.12",
+        "instrumented": true,
+        "ended": "clean",
+        "events_emitted": 54,
+        "events_dropped": 0
+      }
+    ]
+  },
+  "databases": [
+    {
+      "db_id": "259:7:2752656",
+      "dev_ino": "259:7:2752656",
+      "path": "/tmp/ls_sample_gen/scenarios/s07_wal_s1/test.db",
+      "journal_mode": "unknown"
+    }
+  ],
+  "integrity": {
+    "events": 552,
+    "dropped": 0,
+    "gaps": [],
+    "blind_windows": [],
+    "model_divergence": 0,
+    "ordering_overlaps": 7,
+    "warnings": []
+  },
+  "waits": [
+    {
+      "id": "W2",
+      "waiter": {
+        "proc_id": "6ca70039030e",
+        "conn_no": 2,
+        "pid": 9250,
+        "tag": "worker-C",
+        "key": "6ca70039030e#2"
+      },
+      "db_id": "259:7:2752656",
+      "resource": "WAL:READ0",
+      "level_req": "EXCLUSIVE",
+      "first_fail_ns": 6676065121680,
+      "end_ns": 6678400632335,
+      "duration_ms": 2335.511,
+      "outcome": "resolved",
+      "intent": "wait",
+      "unexplained": false,
+      "attempts": [
+        "6ca70039030e:30",
+        "6ca70039030e:33",
+        "6ca70039030e:36",
+        "6ca70039030e:39",
+        "6ca70039030e:42",
+        "6ca70039030e:45",
+        "6ca70039030e:48",
+        "6ca70039030e:51",
+        "6ca70039030e:54",
+        "6ca70039030e:57",
+        "6ca70039030e:60",
+        "6ca70039030e:63",
+        "6ca70039030e:66",
+        "6ca70039030e:69",
+        "6ca70039030e:72",
+        "6ca70039030e:75",
+        "6ca70039030e:78",
+        "6ca70039030e:81",
+        "6ca70039030e:84",
+        "6ca70039030e:88",
+        "6ca70039030e:91",
+        "6ca70039030e:94",
+        "6ca70039030e:97",
+        "6ca70039030e:100",
+        "6ca70039030e:103",
+        "6ca70039030e:106",
+        "6ca70039030e:109",
+        "6ca70039030e:112",
+        "6ca70039030e:115",
+        "6ca70039030e:119",
+        "6ca70039030e:122",
+        "6ca70039030e:125"
+      ],
+      "sleeps": [
+        "6ca70039030e:32",
+        "6ca70039030e:35",
+        "6ca70039030e:38",
+        "6ca70039030e:41",
+        "6ca70039030e:44",
+        "6ca70039030e:47",
+        "6ca70039030e:50",
+        "6ca70039030e:53",
+        "6ca70039030e:56",
+        "6ca70039030e:59",
+        "6ca70039030e:62",
+        "6ca70039030e:65",
+        "6ca70039030e:68",
+        "6ca70039030e:71",
+        "6ca70039030e:74",
+        "6ca70039030e:77",
+        "6ca70039030e:80",
+        "6ca70039030e:83",
+        "6ca70039030e:87",
+        "6ca70039030e:90",
+        "6ca70039030e:93",
+        "6ca70039030e:96",
+        "6ca70039030e:99",
+        "6ca70039030e:102",
+        "6ca70039030e:105",
+        "6ca70039030e:108",
+        "6ca70039030e:111",
+        "6ca70039030e:114",
+        "6ca70039030e:118",
+        "6ca70039030e:121",
+        "6ca70039030e:124",
+        "6ca70039030e:127"
+      ],
+      "limits": [],
+      "blockers": [
+        {
+          "holder": {
+            "kind": "conn",
+            "proc_id": "891ca58346c2",
+            "conn_no": 2,
+            "pid": 9248,
+            "tag": "worker-R",
+            "key": "891ca58346c2#2"
+          },
+          "level": "READ0:SHARED",
+          "overlap_ms": 2288.811,
+          "certainty": "exact",
+          "evidence": [
+            "891ca58346c2:40"
+          ],
+          "limits": [
+            "ordering_overlap"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "W1",
+      "waiter": {
+        "proc_id": "790edd74ccad",
+        "conn_no": 2,
+        "pid": 9249,
+        "tag": "worker-W",
+        "key": "790edd74ccad#2"
+      },
+      "db_id": "259:7:2752656",
+      "resource": "rollback",
+      "level_req": "EXCLUSIVE",
+      "first_fail_ns": 6676064436135,
+      "end_ns": 6676064437420,
+      "duration_ms": 0.001,
+      "outcome": "open_at_end",
+      "intent": "probe",
+      "unexplained": false,
+      "attempts": [
+        "790edd74ccad:344"
+      ],
+      "sleeps": [],
+      "limits": [],
+      "blockers": [
+        {
+          "holder": {
+            "kind": "conn",
+            "proc_id": "891ca58346c2",
+            "conn_no": 2,
+            "pid": 9248,
+            "tag": "worker-R",
+            "key": "891ca58346c2#2"
+          },
+          "level": "SHARED",
+          "overlap_ms": 2289.916,
+          "certainty": "exact",
+          "evidence": [
+            "891ca58346c2:19"
+          ],
+          "limits": [
+            "ordering_overlap"
+          ]
+        },
+        {
+          "holder": {
+            "kind": "conn",
+            "proc_id": "6ca70039030e",
+            "conn_no": 2,
+            "pid": 9250,
+            "tag": "worker-C",
+            "key": "6ca70039030e#2"
+          },
+          "level": "SHARED",
+          "overlap_ms": 2344.612,
+          "certainty": "exact",
+          "evidence": [
+            "6ca70039030e:17"
+          ],
+          "limits": [
+            "ordering_overlap"
+          ]
+        },
+        {
+          "holder": {
+            "kind": "conn",
+            "proc_id": "6ca70039030e",
+            "conn_no": 2,
+            "pid": 9250,
+            "tag": "worker-C",
+            "key": "6ca70039030e#2"
+          },
+          "level": "EXCLUSIVE",
+          "overlap_ms": 0.318,
+          "certainty": "probable",
+          "evidence": [
+            "6ca70039030e:138"
+          ],
+          "limits": [
+            "ordering_overlap"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "W3",
+      "waiter": {
+        "proc_id": "891ca58346c2",
+        "conn_no": 2,
+        "pid": 9248,
+        "tag": "worker-R",
+        "key": "891ca58346c2#2"
+      },
+      "db_id": "259:7:2752656",
+      "resource": "rollback",
+      "level_req": "EXCLUSIVE",
+      "first_fail_ns": 6678354050552,
+      "end_ns": 6678354056961,
+      "duration_ms": 0.006,
+      "outcome": "open_at_end",
+      "intent": "probe",
+      "unexplained": false,
+      "attempts": [
+        "891ca58346c2:51"
+      ],
+      "sleeps": [],
+      "limits": [],
+      "blockers": [
+        {
+          "holder": {
+            "kind": "conn",
+            "proc_id": "6ca70039030e",
+            "conn_no": 2,
+            "pid": 9250,
+            "tag": "worker-C",
+            "key": "6ca70039030e#2"
+          },
+          "level": "SHARED",
+          "overlap_ms": 55.429,
+          "certainty": "exact",
+          "evidence": [
+            "6ca70039030e:17"
+          ],
+          "limits": []
+        },
+        {
+          "holder": {
+            "kind": "conn",
+            "proc_id": "6ca70039030e",
+            "conn_no": 2,
+            "pid": 9250,
+            "tag": "worker-C",
+            "key": "6ca70039030e#2"
+          },
+          "level": "EXCLUSIVE",
+          "overlap_ms": 0.318,
+          "certainty": "probable",
+          "evidence": [
+            "6ca70039030e:138"
+          ],
+          "limits": [
+            "ordering_overlap"
+          ]
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "waiter": "6ca70039030e#2",
+      "holder": "891ca58346c2#2",
+      "db_id": "259:7:2752656",
+      "kind": "blocked_by",
+      "resource": "WAL:READ0",
+      "start_ns": 6676065121680,
+      "end_ns": 6678400632335,
+      "certainty": "exact",
+      "evidence": [
+        "6ca70039030e:30",
+        "891ca58346c2:40"
+      ]
+    }
+  ],
+  "chains": [
+    {
+      "at_ns": 6676065121680,
+      "db_id": "259:7:2752656",
+      "root": "891ca58346c2#2",
+      "path": [
+        "6ca70039030e#2",
+        "891ca58346c2#2"
+      ],
+      "certainty": "exact"
+    }
+  ],
+  "cycles": [],
+  "findings": [
+    {
+      "id": "F1",
+      "classification": "wal_checkpoint_starvation",
+      "severity": "warning",
+      "confidence": {
+        "level": "high",
+        "score": 0.78,
+        "factors": [
+          "base:0.78",
+          "ordering_overlap:-0.10",
+          "wal_peek_corroborates:+0.10"
+        ]
+      },
+      "subjects": {
+        "blocker": {
+          "kind": "conn",
+          "proc_id": "891ca58346c2",
+          "conn_no": 2,
+          "key": "891ca58346c2#2",
+          "pid": 9248,
+          "tag": "worker-R"
+        },
+        "blockers": [
+          {
+            "kind": "conn",
+            "proc_id": "891ca58346c2",
+            "conn_no": 2,
+            "key": "891ca58346c2#2",
+            "pid": 9248,
+            "tag": "worker-R"
+          }
+        ],
+        "victims": [
+          {
+            "kind": "conn",
+            "proc_id": "6ca70039030e",
+            "conn_no": 2,
+            "key": "6ca70039030e#2",
+            "pid": 9250,
+            "tag": "worker-C"
+          }
+        ]
+      },
+      "sql": {
+        "text": "COMMIT",
+        "ctx_level": "S",
+        "stmt_no": 5,
+        "sql_id": "92389d1ea869911c"
+      },
+      "wait_ms": 2335.511,
+      "facts": [
+        {
+          "text": "Checkpointer 6ca70039030e#2 held WAL:CKPT and waited 2335.5 ms for WAL:READ0 EXCLUSIVE while 891ca58346c2#2 held READ0:SHARED for 2300.4 ms.",
+          "events": [
+            "6ca70039030e:30",
+            "6ca70039030e:33",
+            "891ca58346c2:40"
+          ]
+        },
+        {
+          "text": "WAL-index peek observed mx_frame=9, n_backfill=0, read_marks=[0, 9, 4294967295, 4294967295, 4294967295].",
+          "events": []
+        }
+      ],
+      "inferences": [
+        {
+          "claim": "Most likely WAL checkpoint starvation: long-lived reader 891ca58346c2#2 pinned WAL frames and prevented checkpoint backfill.",
+          "rule": "R4",
+          "basis": [
+            "f:1",
+            "f:2"
+          ]
+        }
+      ],
+      "explanation": "Observed checkpointer 6ca70039030e#2 blocked on WAL:READ0 for 2335.5 ms by reader 891ca58346c2#2 holding READ0:SHARED for 2300.4 ms.",
+      "remediation": [
+        "Commit or close long-running read transactions promptly so read-marks can advance.",
+        "Chunk large analytical reads and configure wal_autocheckpoint / journal_size_limit."
+      ],
+      "limits": [
+        "ordering_overlap"
+      ]
+    }
+  ],
+  "os_evidence": [],
+  "summary": {
+    "waits": 1,
+    "max_wait_ms": 2335.511,
+    "root_blockers": [
+      "891ca58346c2#2"
+    ],
+    "findings_warning_or_critical": 1
+  }
+}

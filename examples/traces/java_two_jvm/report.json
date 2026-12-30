@@ -1,0 +1,317 @@
+{
+  "schema": "lockscope.report/1",
+  "generated_at": "2026-12-30T05:18:22.260382+00:00",
+  "lockscope_version": "0.1.0",
+  "inputs": {
+    "run_id": "java_two_jvm",
+    "processes": [
+      {
+        "proc_id": "3f47af53a0eb",
+        "pid": 9282,
+        "start_ticks": 775404,
+        "exe": "/usr/lib/jvm/java-21-openjdk-amd64/bin/java",
+        "instrumented": true,
+        "ended": "clean",
+        "events_emitted": 328,
+        "events_dropped": 0
+      },
+      {
+        "proc_id": "e629734e3a6d",
+        "pid": 9257,
+        "start_ticks": 775350,
+        "exe": "/usr/lib/jvm/java-21-openjdk-amd64/bin/java",
+        "instrumented": true,
+        "ended": "clean",
+        "events_emitted": 250,
+        "events_dropped": 0
+      }
+    ]
+  },
+  "databases": [
+    {
+      "db_id": "259:7:2752883",
+      "dev_ino": "259:7:2752883",
+      "path": "/tmp/ls_sample_gen/java_demo.db",
+      "journal_mode": "wal"
+    }
+  ],
+  "integrity": {
+    "events": 582,
+    "dropped": 0,
+    "gaps": [],
+    "blind_windows": [],
+    "model_divergence": 0,
+    "ordering_overlaps": 3,
+    "warnings": []
+  },
+  "waits": [
+    {
+      "id": "W1",
+      "waiter": {
+        "proc_id": "e629734e3a6d",
+        "conn_no": 3,
+        "pid": 9257,
+        "tag": "jvm-waiter",
+        "key": "e629734e3a6d#3"
+      },
+      "db_id": "259:7:2752883",
+      "resource": "WAL:WRITE",
+      "level_req": "EXCLUSIVE",
+      "first_fail_ns": 6679370090617,
+      "end_ns": 6680701878411,
+      "duration_ms": 1331.788,
+      "outcome": "resolved",
+      "intent": "wait",
+      "unexplained": false,
+      "attempts": [
+        "e629734e3a6d:120",
+        "e629734e3a6d:125",
+        "e629734e3a6d:130",
+        "e629734e3a6d:135",
+        "e629734e3a6d:140",
+        "e629734e3a6d:145",
+        "e629734e3a6d:150",
+        "e629734e3a6d:155",
+        "e629734e3a6d:160",
+        "e629734e3a6d:165",
+        "e629734e3a6d:170",
+        "e629734e3a6d:175",
+        "e629734e3a6d:180",
+        "e629734e3a6d:185",
+        "e629734e3a6d:190",
+        "e629734e3a6d:196",
+        "e629734e3a6d:201",
+        "e629734e3a6d:206",
+        "e629734e3a6d:211",
+        "e629734e3a6d:216",
+        "e629734e3a6d:221",
+        "e629734e3a6d:226"
+      ],
+      "sleeps": [
+        "e629734e3a6d:123",
+        "e629734e3a6d:128",
+        "e629734e3a6d:133",
+        "e629734e3a6d:138",
+        "e629734e3a6d:143",
+        "e629734e3a6d:148",
+        "e629734e3a6d:153",
+        "e629734e3a6d:158",
+        "e629734e3a6d:163",
+        "e629734e3a6d:168",
+        "e629734e3a6d:173",
+        "e629734e3a6d:178",
+        "e629734e3a6d:183",
+        "e629734e3a6d:188",
+        "e629734e3a6d:194",
+        "e629734e3a6d:199",
+        "e629734e3a6d:204",
+        "e629734e3a6d:209",
+        "e629734e3a6d:214",
+        "e629734e3a6d:219",
+        "e629734e3a6d:224",
+        "e629734e3a6d:229"
+      ],
+      "limits": [],
+      "blockers": [
+        {
+          "holder": {
+            "kind": "conn",
+            "proc_id": "3f47af53a0eb",
+            "conn_no": 2,
+            "pid": 9282,
+            "tag": "jvm-holder",
+            "key": "3f47af53a0eb#2"
+          },
+          "level": "WRITE:EXCLUSIVE",
+          "overlap_ms": 1251.413,
+          "certainty": "exact",
+          "evidence": [
+            "3f47af53a0eb:53"
+          ],
+          "limits": [
+            "ordering_overlap"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "W2",
+      "waiter": {
+        "proc_id": "3f47af53a0eb",
+        "conn_no": 2,
+        "pid": 9282,
+        "tag": "jvm-holder",
+        "key": "3f47af53a0eb#2"
+      },
+      "db_id": "259:7:2752883",
+      "resource": "rollback",
+      "level_req": "EXCLUSIVE",
+      "first_fail_ns": 6680621645700,
+      "end_ns": 6680621648110,
+      "duration_ms": 0.002,
+      "outcome": "open_at_end",
+      "intent": "probe",
+      "unexplained": false,
+      "attempts": [
+        "3f47af53a0eb:324"
+      ],
+      "sleeps": [],
+      "limits": [],
+      "blockers": [
+        {
+          "holder": {
+            "kind": "conn",
+            "proc_id": "e629734e3a6d",
+            "conn_no": 3,
+            "pid": 9257,
+            "tag": "jvm-waiter",
+            "key": "e629734e3a6d#3"
+          },
+          "level": "SHARED",
+          "overlap_ms": 85.326,
+          "certainty": "exact",
+          "evidence": [
+            "e629734e3a6d:107"
+          ],
+          "limits": []
+        },
+        {
+          "holder": {
+            "kind": "conn",
+            "proc_id": "e629734e3a6d",
+            "conn_no": 3,
+            "pid": 9257,
+            "tag": "jvm-waiter",
+            "key": "e629734e3a6d#3"
+          },
+          "level": "EXCLUSIVE",
+          "overlap_ms": 2.979,
+          "certainty": "probable",
+          "evidence": [
+            "e629734e3a6d:243"
+          ],
+          "limits": [
+            "ordering_overlap"
+          ]
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "waiter": "e629734e3a6d#3",
+      "holder": "3f47af53a0eb#2",
+      "db_id": "259:7:2752883",
+      "kind": "blocked_by",
+      "resource": "WAL:WRITE",
+      "start_ns": 6679370090617,
+      "end_ns": 6680701878411,
+      "certainty": "exact",
+      "evidence": [
+        "e629734e3a6d:120",
+        "3f47af53a0eb:53"
+      ]
+    }
+  ],
+  "chains": [
+    {
+      "at_ns": 6679370090617,
+      "db_id": "259:7:2752883",
+      "root": "3f47af53a0eb#2",
+      "path": [
+        "e629734e3a6d#3",
+        "3f47af53a0eb#2"
+      ],
+      "certainty": "exact"
+    }
+  ],
+  "cycles": [],
+  "findings": [
+    {
+      "id": "F1",
+      "classification": "long_write_transaction",
+      "severity": "warning",
+      "confidence": {
+        "level": "high",
+        "score": 0.75,
+        "factors": [
+          "base:0.85",
+          "ordering_overlap:-0.10"
+        ]
+      },
+      "subjects": {
+        "blocker": {
+          "kind": "conn",
+          "proc_id": "3f47af53a0eb",
+          "conn_no": 2,
+          "key": "3f47af53a0eb#2",
+          "pid": 9282,
+          "tag": "jvm-holder"
+        },
+        "blockers": [
+          {
+            "kind": "conn",
+            "proc_id": "3f47af53a0eb",
+            "conn_no": 2,
+            "key": "3f47af53a0eb#2",
+            "pid": 9282,
+            "tag": "jvm-holder"
+          }
+        ],
+        "victims": [
+          {
+            "kind": "conn",
+            "proc_id": "e629734e3a6d",
+            "conn_no": 3,
+            "key": "e629734e3a6d#3",
+            "pid": 9257,
+            "tag": "jvm-waiter"
+          }
+        ]
+      },
+      "sql": {
+        "text": "INSERT INTO items(worker, seq) SELECT 'holder', x FROM (  WITH RECURSIVE cnt(x) AS (SELECT 1 UNION ALL SELECT x",
+        "ctx_level": "S",
+        "stmt_no": 10,
+        "sql_id": "205fcde97de10e74"
+      },
+      "wait_ms": 1331.788,
+      "facts": [
+        {
+          "text": "Connection 3f47af53a0eb#2 held write-class lock WRITE:EXCLUSIVE for 1261.8 ms (statement-active fraction 0.99) while e629734e3a6d#3 waited 1331.8 ms.",
+          "events": [
+            "e629734e3a6d:120",
+            "e629734e3a6d:125",
+            "3f47af53a0eb:53"
+          ]
+        }
+      ],
+      "inferences": [
+        {
+          "claim": "Most likely a long-running write transaction on 3f47af53a0eb#2 actively executing statements while holding the write lock.",
+          "rule": "R1",
+          "basis": [
+            "f:1"
+          ]
+        }
+      ],
+      "explanation": "Observed e629734e3a6d#3 waiting 1331.8 ms behind active write holder 3f47af53a0eb#2 (WRITE:EXCLUSIVE held 1261.8 ms).",
+      "remediation": [
+        "Batch or shorten write transactions and move non-DB work outside transactions.",
+        "Configure an appropriate busy_timeout and consider WAL journal mode."
+      ],
+      "limits": [
+        "ordering_overlap"
+      ]
+    }
+  ],
+  "os_evidence": [],
+  "summary": {
+    "waits": 1,
+    "max_wait_ms": 1331.788,
+    "root_blockers": [
+      "3f47af53a0eb#2"
+    ],
+    "findings_warning_or_critical": 1
+  }
+}

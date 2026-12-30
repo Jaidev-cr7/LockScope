@@ -1,0 +1,281 @@
+{
+  "schema": "lockscope.report/1",
+  "generated_at": "2026-12-30T05:18:21.771172+00:00",
+  "lockscope_version": "0.1.0",
+  "inputs": {
+    "run_id": "two_writers_rollback",
+    "processes": [
+      {
+        "proc_id": "64556afd473e",
+        "pid": 9327,
+        "start_ticks": 776571,
+        "exe": "/usr/bin/python3.12",
+        "instrumented": true,
+        "ended": "clean",
+        "events_emitted": 194,
+        "events_dropped": 0
+      },
+      {
+        "proc_id": "c72e10c0b20f",
+        "pid": 9328,
+        "start_ticks": 776572,
+        "exe": "/usr/bin/python3.12",
+        "instrumented": true,
+        "ended": "clean",
+        "events_emitted": 146,
+        "events_dropped": 0
+      }
+    ]
+  },
+  "databases": [
+    {
+      "db_id": "259:7:2752881",
+      "dev_ino": "259:7:2752881",
+      "path": "/tmp/ls_sample_gen/scenarios/s01_rollback_s1/test.db",
+      "journal_mode": "unknown"
+    }
+  ],
+  "integrity": {
+    "events": 344,
+    "dropped": 0,
+    "gaps": [],
+    "blind_windows": [],
+    "model_divergence": 0,
+    "ordering_overlaps": 2,
+    "warnings": []
+  },
+  "waits": [
+    {
+      "id": "W1",
+      "waiter": {
+        "proc_id": "c72e10c0b20f",
+        "conn_no": 2,
+        "pid": 9328,
+        "tag": "worker-B",
+        "key": "c72e10c0b20f#2"
+      },
+      "db_id": "259:7:2752881",
+      "resource": "rollback",
+      "level_req": "RESERVED",
+      "first_fail_ns": 6690745406205,
+      "end_ns": 6691978880321,
+      "duration_ms": 1233.474,
+      "outcome": "resolved",
+      "intent": "wait",
+      "unexplained": false,
+      "attempts": [
+        "c72e10c0b20f:20",
+        "c72e10c0b20f:25",
+        "c72e10c0b20f:30",
+        "c72e10c0b20f:35",
+        "c72e10c0b20f:40",
+        "c72e10c0b20f:45",
+        "c72e10c0b20f:50",
+        "c72e10c0b20f:55",
+        "c72e10c0b20f:60",
+        "c72e10c0b20f:65",
+        "c72e10c0b20f:70",
+        "c72e10c0b20f:75",
+        "c72e10c0b20f:80",
+        "c72e10c0b20f:85",
+        "c72e10c0b20f:90",
+        "c72e10c0b20f:95",
+        "c72e10c0b20f:100",
+        "c72e10c0b20f:105",
+        "c72e10c0b20f:110",
+        "c72e10c0b20f:116",
+        "c72e10c0b20f:121"
+      ],
+      "sleeps": [
+        "c72e10c0b20f:22",
+        "c72e10c0b20f:27",
+        "c72e10c0b20f:32",
+        "c72e10c0b20f:37",
+        "c72e10c0b20f:42",
+        "c72e10c0b20f:47",
+        "c72e10c0b20f:52",
+        "c72e10c0b20f:57",
+        "c72e10c0b20f:62",
+        "c72e10c0b20f:67",
+        "c72e10c0b20f:72",
+        "c72e10c0b20f:77",
+        "c72e10c0b20f:82",
+        "c72e10c0b20f:87",
+        "c72e10c0b20f:92",
+        "c72e10c0b20f:97",
+        "c72e10c0b20f:102",
+        "c72e10c0b20f:107",
+        "c72e10c0b20f:113",
+        "c72e10c0b20f:118",
+        "c72e10c0b20f:123"
+      ],
+      "limits": [],
+      "blockers": [
+        {
+          "holder": {
+            "kind": "conn",
+            "proc_id": "64556afd473e",
+            "conn_no": 2,
+            "pid": 9327,
+            "tag": "worker-A",
+            "key": "64556afd473e#2"
+          },
+          "level": "RESERVED",
+          "overlap_ms": 1133.085,
+          "certainty": "exact",
+          "evidence": [
+            "64556afd473e:19"
+          ],
+          "limits": []
+        },
+        {
+          "holder": {
+            "kind": "conn",
+            "proc_id": "64556afd473e",
+            "conn_no": 2,
+            "pid": 9327,
+            "tag": "worker-A",
+            "key": "64556afd473e#2"
+          },
+          "level": "EXCLUSIVE",
+          "overlap_ms": 5.383,
+          "certainty": "probable",
+          "evidence": [
+            "64556afd473e:182"
+          ],
+          "limits": [
+            "ordering_overlap"
+          ]
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "waiter": "c72e10c0b20f#2",
+      "holder": "64556afd473e#2",
+      "db_id": "259:7:2752881",
+      "kind": "blocked_by",
+      "resource": "rollback",
+      "start_ns": 6690745406205,
+      "end_ns": 6691978880321,
+      "certainty": "exact",
+      "evidence": [
+        "c72e10c0b20f:20",
+        "64556afd473e:19"
+      ]
+    },
+    {
+      "waiter": "c72e10c0b20f#2",
+      "holder": "64556afd473e#2",
+      "db_id": "259:7:2752881",
+      "kind": "blocked_by",
+      "resource": "rollback",
+      "start_ns": 6690745406205,
+      "end_ns": 6691978880321,
+      "certainty": "probable",
+      "evidence": [
+        "c72e10c0b20f:20",
+        "64556afd473e:182"
+      ]
+    }
+  ],
+  "chains": [
+    {
+      "at_ns": 6690745406205,
+      "db_id": "259:7:2752881",
+      "root": "64556afd473e#2",
+      "path": [
+        "c72e10c0b20f#2",
+        "64556afd473e#2"
+      ],
+      "certainty": "exact"
+    }
+  ],
+  "cycles": [],
+  "findings": [
+    {
+      "id": "F1",
+      "classification": "long_write_transaction",
+      "severity": "warning",
+      "confidence": {
+        "level": "high",
+        "score": 0.85,
+        "factors": [
+          "base:0.85"
+        ]
+      },
+      "subjects": {
+        "blocker": {
+          "kind": "conn",
+          "proc_id": "64556afd473e",
+          "conn_no": 2,
+          "key": "64556afd473e#2",
+          "pid": 9327,
+          "tag": "worker-A"
+        },
+        "blockers": [
+          {
+            "kind": "conn",
+            "proc_id": "64556afd473e",
+            "conn_no": 2,
+            "key": "64556afd473e#2",
+            "pid": 9327,
+            "tag": "worker-A"
+          }
+        ],
+        "victims": [
+          {
+            "kind": "conn",
+            "proc_id": "c72e10c0b20f",
+            "conn_no": 2,
+            "key": "c72e10c0b20f#2",
+            "pid": 9328,
+            "tag": "worker-B"
+          }
+        ]
+      },
+      "sql": {
+        "text": "COMMIT",
+        "ctx_level": "S",
+        "stmt_no": 81,
+        "sql_id": "92389d1ea869911c"
+      },
+      "wait_ms": 1233.474,
+      "facts": [
+        {
+          "text": "Connection 64556afd473e#2 held write-class lock RESERVED for 1170.2 ms (statement-active fraction 0.01) while c72e10c0b20f#2 waited 1233.5 ms.",
+          "events": [
+            "c72e10c0b20f:20",
+            "c72e10c0b20f:25",
+            "64556afd473e:19"
+          ]
+        }
+      ],
+      "inferences": [
+        {
+          "claim": "Most likely a long-running write transaction on 64556afd473e#2 actively executing statements while holding the write lock.",
+          "rule": "R1",
+          "basis": [
+            "f:1"
+          ]
+        }
+      ],
+      "explanation": "Observed c72e10c0b20f#2 waiting 1233.5 ms behind active write holder 64556afd473e#2 (RESERVED held 1170.2 ms).",
+      "remediation": [
+        "Batch or shorten write transactions and move non-DB work outside transactions.",
+        "Configure an appropriate busy_timeout and consider WAL journal mode."
+      ],
+      "limits": []
+    }
+  ],
+  "os_evidence": [],
+  "summary": {
+    "waits": 1,
+    "max_wait_ms": 1233.474,
+    "root_blockers": [
+      "64556afd473e#2"
+    ],
+    "findings_warning_or_critical": 1
+  }
+}
