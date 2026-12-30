@@ -1,0 +1,28 @@
+{"v":1,"t":"proc_start","p":"76937469e0c5","seq":0,"ts":1000000000000,"te":1000000000000,"tid":1001,"boot_id":"boot-golden-1","pid":1001,"ppid":1,"start_ticks":50000,"pidns":"pid:[4026531836]","exe":"/usr/bin/python3","argv0":"sim.py","mono_ns":1000000000000,"real_ns":1798550000000000000,"ver":"0.1.0","sqlite_ver":"3.55.0","base_vfs":"unix","features":["trace_v2","txn_state","wal_peek","ring_file"],"ring_cells":16384,"flush_ms":5,"mode":"record","notes":[]}
+{"v":1,"t":"db_open","p":"76937469e0c5","seq":1,"ts":1000000000100,"te":1000000000100,"tid":1001,"db_no":1,"db_id":"259:2:9001","path":"/tmp/test.db","dev":66306,"ino":9001}
+{"v":1,"t":"file_open","p":"76937469e0c5","seq":2,"ts":1000000000200,"te":1000000005200,"tid":1001,"file_no":1,"db_no":1,"role":"main_db","path":"/tmp/test.db","flags":6,"rc":0}
+{"v":1,"t":"conn_open","p":"76937469e0c5","seq":3,"ts":1000000005300,"te":1000000005300,"tid":1001,"conn_no":1,"tid_open":1001,"sqlite_handle":"0x55aa0010"}
+{"v":1,"t":"conn_bind","p":"76937469e0c5","seq":4,"ts":1000000005400,"te":1000000005400,"tid":1001,"conn_no":1,"file_no":1,"db_no":1,"via":"file_pointer"}
+{"v":1,"t":"conn_tag","p":"76937469e0c5","seq":5,"ts":1000000005500,"te":1000000005500,"tid":1001,"conn_no":1,"tag":"worker-A"}
+{"v":1,"t":"pragma","p":"76937469e0c5","seq":6,"ts":1000000005600,"te":1000000005600,"tid":1001,"file_no":1,"conn_no":1,"name":"journal_mode","arg":"wal","rc":0}
+{"v":1,"t":"sql_def","p":"76937469e0c5","seq":7,"ts":1000000005700,"te":1000000005700,"tid":1001,"sql_id":"a1b2c3d4e5f60708","len":28,"truncated":false,"text":"INSERT INTO t VALUES (1, ?)"}
+{"v":1,"t":"stmt_start","p":"76937469e0c5","seq":8,"ts":1000000005800,"te":1000000005800,"tid":1001,"conn_no":1,"stmt_no":1,"sql_id":"a1b2c3d4e5f60708","autocommit":false,"txn":"NONE","active_after":1}
+{"v":1,"t":"txn","p":"76937469e0c5","seq":9,"ts":1000000005900,"te":1000000005900,"tid":1001,"conn_no":1,"from":"NONE","to":"WRITE"}
+{"v":1,"t":"lock","p":"76937469e0c5","seq":10,"ts":1000000006000,"te":1000000006800,"tid":1001,"file_no":1,"db_no":1,"conn_no":1,"lvl_req":"SHARED","lvl_before":"NONE","rc":0,"ok":true,"ctx":"S","stmt_no":1,"active":1,"txn":"WRITE","sql_id":"a1b2c3d4e5f60708"}
+{"v":1,"t":"lock","p":"76937469e0c5","seq":11,"ts":1000000006900,"te":1000000007800,"tid":1001,"file_no":1,"db_no":1,"conn_no":1,"lvl_req":"RESERVED","lvl_before":"SHARED","rc":0,"ok":true,"ctx":"S","stmt_no":1,"active":1,"txn":"WRITE","sql_id":"a1b2c3d4e5f60708"}
+{"v":1,"t":"chkres","p":"76937469e0c5","seq":12,"ts":1000000007900,"te":1000000007900,"tid":1001,"file_no":1,"db_no":1,"conn_no":1,"held":true,"rc":0}
+{"v":1,"t":"shm_map","p":"76937469e0c5","seq":13,"ts":1000000008000,"te":1000000008000,"tid":1001,"file_no":1,"region":0,"sz":32768,"extend":1,"rc":0}
+{"v":1,"t":"shm_lock","p":"76937469e0c5","seq":14,"ts":1000000008100,"te":1000000008500,"tid":1001,"file_no":1,"db_no":1,"conn_no":1,"off":0,"n":1,"fl":["LOCK","EXCLUSIVE"],"rc":0,"ok":true,"ctx":"S","stmt_no":1,"active":1,"txn":"WRITE","shadow_shared":0,"shadow_excl":0}
+{"v":1,"t":"wal_peek","p":"76937469e0c5","seq":15,"ts":1000000008600,"te":1000000008600,"tid":1001,"file_no":1,"conn_no":1,"mx_frame":12,"n_backfill":5,"n_backfill_attempted":5,"read_marks":[0,5,12,0,0],"i_change":3,"torn":false}
+{"v":1,"t":"shm_lock","p":"76937469e0c5","seq":16,"ts":1000000008700,"te":1000000009000,"tid":1001,"file_no":1,"db_no":1,"conn_no":1,"off":0,"n":1,"fl":["UNLOCK","EXCLUSIVE"],"rc":0,"ok":true,"ctx":"S","stmt_no":1,"active":1,"txn":"WRITE","shadow_shared":0,"shadow_excl":1}
+{"v":1,"t":"shm_unmap","p":"76937469e0c5","seq":17,"ts":1000000009100,"te":1000000009100,"tid":1001,"file_no":1,"delete":0,"rc":0}
+{"v":1,"t":"sync","p":"76937469e0c5","seq":18,"ts":1000000009200,"te":1000000029200,"tid":1001,"file_no":1,"role":"main_db","flags":2,"rc":0}
+{"v":1,"t":"sleep","p":"76937469e0c5","seq":19,"ts":1000000029300,"te":1000000029300,"tid":1001,"conn_no":1,"file_no":1,"us":2000}
+{"v":1,"t":"unlock","p":"76937469e0c5","seq":20,"ts":1000000029400,"te":1000000029900,"tid":1001,"file_no":1,"db_no":1,"conn_no":1,"lvl_to":"SHARED","lvl_before":"RESERVED","rc":0,"ctx":"S","stmt_no":1,"active":1,"txn":"WRITE"}
+{"v":1,"t":"unlock","p":"76937469e0c5","seq":21,"ts":1000000030000,"te":1000000030400,"tid":1001,"file_no":1,"db_no":1,"conn_no":1,"lvl_to":"NONE","lvl_before":"SHARED","rc":0,"ctx":"S","stmt_no":1,"active":1,"txn":"NONE"}
+{"v":1,"t":"delete","p":"76937469e0c5","seq":22,"ts":1000000030500,"te":1000000030500,"tid":1001,"path":"/tmp/test.db-journal","role":"journal","sync_dir":1,"rc":0}
+{"v":1,"t":"stmt_end","p":"76937469e0c5","seq":23,"ts":1000000030600,"te":1000000030600,"tid":1001,"conn_no":1,"stmt_no":1,"dur_ns":50000,"txn":"NONE","active_after":0}
+{"v":1,"t":"app_error","p":"76937469e0c5","seq":24,"ts":1000000030700,"te":1000000030700,"tid":1001,"conn_no":1,"rc":5,"rcx":517,"msg":"database is locked"}
+{"v":1,"t":"conn_close","p":"76937469e0c5","seq":25,"ts":1000000030800,"te":1000000030800,"tid":1001,"conn_no":1,"open_ns":1000000000000,"stmts_total":1}
+{"v":1,"t":"file_close","p":"76937469e0c5","seq":26,"ts":1000000030900,"te":1000000030900,"tid":1001,"file_no":1,"db_no":1,"role":"main_db","rc":0,"implicit_release":{"lvl":"NONE","shm_shared":0,"shm_excl":0}}
+{"v":1,"t":"proc_end","p":"76937469e0c5","seq":27,"ts":1000000031000,"te":1000000031000,"tid":1001,"reason":"exit","events_emitted":27,"events_dropped":0,"dropped_by_class":{"LOCK":0,"CTX":0,"INFO":0},"flushes":1,"max_ring_fill":27}
