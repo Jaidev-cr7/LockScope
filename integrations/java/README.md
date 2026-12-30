@@ -5,9 +5,9 @@ Zero-JNI LockScope integration for Java using `org.xerial:sqlite-jdbc`.
 ## Requirements
 
 - **JDK**: OpenJDK 21 (`java` / `javac` 21+)
-- **OS / libc**: Linux x86_64/aarch64 with glibc (matching `build/liblockscope.so`)
+- **OS**: Linux (`build/liblockscope.so`), macOS (`build/liblockscope.dylib`), or Windows (`build/lockscope.dll` / `build/Release/lockscope.dll`)
 - **JDBC driver**: `integrations/java/lib/sqlite-jdbc-3.55.0.0.jar` (bundled SQLite 3.55.0; downloaded via `./fetch-driver.sh`)
-- **Native shim**: `build/liblockscope.so` (`make ext`)
+- **Native shim**: built via `make ext` or `cmake --build build`
 
 ## Why `sqlite-jdbc` Needs Its Own Extension Load
 
@@ -22,13 +22,13 @@ Zero-JNI LockScope integration for Java using `org.xerial:sqlite-jdbc`.
 ## Usage
 
 ```java
-Path lib = Paths.get("build/liblockscope.so");
+Path lib = LockScope.defaultLibraryPath(Paths.get("."));
 Path db  = Paths.get("/tmp/app.db");
 
 // 1. Install once per JVM (idempotent)
 LockScope.install(lib, false);
 
-// 2. Open instrumented connections (uses jdbc:sqlite:file:<path>?vfs=lockscope)
+// 2. Open instrumented connections (uses jdbc:sqlite:file:///...?vfs=lockscope; Windows drive paths supported)
 try (LockScope.LockScopeConnection c = LockScope.open(db, "worker-A", 3000)) {
     long connId = c.connId();
     c.executeUpdate("INSERT INTO items VALUES (1)");
@@ -40,7 +40,7 @@ To instrument unmodified JDBC URLs (`jdbc:sqlite:/path/to/db`), set `LOCKSCOPE_D
 ## Running Tests & Demo
 
 ```bash
-# Run full integration test suite (TwoThreadDemo, TwoJvmDemo, URI & default VFS modes)
+# Run full integration test suite (TwoThreadDemo, TwoJvmDemo, URI & default VFS modes, VirtualThreadDemo)
 make test-java
 # or directly:
 bash integrations/java/run.sh --test

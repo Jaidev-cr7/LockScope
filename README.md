@@ -1,6 +1,6 @@
 # LockScope
 
-**Connection-level lock-contention attribution and root-cause analysis for SQLite on Linux.**
+**Cross-platform connection-level lock-contention attribution, root-cause analysis, and browser trace viewer for SQLite (Linux, macOS, Windows).**
 
 When SQLite returns `SQLITE_BUSY` (`database is locked`), it reports *that* a lock request failed—never *which* application connection held the conflicting lock, for how long, or what SQL it was running. In WAL mode, `SQLITE_BUSY_SNAPSHOT` is subtler still: `sqlite3WalBeginWriteTransaction` *acquires* `WAL_WRITE` successfully, discovers that another writer modified the wal-index header since the reader's snapshot began, and immediately releases `WAL_WRITE` without any failed lock call—making the culprit an *invalidating* prior writer rather than a current holder. Meanwhile, OS inspection tools (`lsof`, `/proc/locks`, `lockwho`) operate at **process (TGID)** granularity because Linux POSIX `fcntl(F_SETLK)` locks belong to the process rather than a thread or file descriptor (closing any fd to the inode drops all of that process's POSIX locks), short locks vanish between poll ticks, and SQLite's `unix` VFS arbitrates conflicts between connections inside the **same process** in user space via `unixInodeInfo` without ever calling `fcntl(2)`.
 
@@ -72,24 +72,102 @@ All numbers below come directly from checked-in benchmark and evaluation artifac
 
 ---
 
-## Installation & Quickstart
+## Platform Capability Matrix
 
-Requirements: Ubuntu/Linux (kernel with `/proc/locks`), `gcc`, `make`, Python ≥ 3.10. No system `sqlite3.h` or `sudo` is needed (SQLite 3.55.0 amalgamation is vendored in `third_party/`).
+LockScope uses a common C instrumentation core with OS-specific adapters (`core/platform_{linux,macos,windows}.c`), `Makefile` + `CMakeLists.txt`, and a 3-OS GitHub Actions CI matrix (`.github/workflows/ci.yml`). Unsupported OS capabilities are detected explicitly and surfaced in CLI reports and the Web UI rather than fabricated.
+
+| Capability | Linux (x86_64) | macOS (Darwin) | Windows |
+|---|---|---|---|
+| **Verification status** | **Built & live-tested** (Ubuntu 24.04) | **Implemented + CI-configured** *(pending macOS runner)* | **Implemented + CI-configured** *(pending Windows runner)* |
+| Native VFS extension | `build/liblockscope.so` | `build/liblockscope.dylib` | `build/Release/lockscope.dll` |
+| Connection, SQL & WAL shm attribution | Full (`trace_v2`, `FILE_POINTER`, `ATTACH`, `wal_peek`) | Full (`platform_macos.c`) | Full (`platform_windows.c`) |
+| Same-process & multi-process attribution | Full (`spawn` & `fork`) | Full (`spawn` & `fork`) | Full (`spawn`; no `fork` on Windows) |
+| Crash-recoverable ring (`proc-*.ring`) | Full (`mmap` `MAP_SHARED`) | Full (`mmap` `MAP_SHARED`) | Full (`CreateFileMappingA`/`MapViewOfFile`) |
+| External uninstrumented lock holders | **Full process-level** (`/proc/locks` + `fdinfo`) | **Partial** (`fcntl(F_GETLK)` single holder/probe; `macos_f_getlk_single_holder_only` gap) | **Not supported** (`windows_no_proc_locks_api` gap; no unprivileged API) |
+| Optional eBPF `fcntl` tracer | Optional (`sudo bpftrace`, Linux-only) | Not applicable | Not applicable |
+| Browser Web UI (`lockscope ui`) | Full (`127.0.0.1`, stdlib) | Full (`127.0.0.1`, stdlib) | Full (`127.0.0.1`, stdlib) |
+
+---
+
+## Browser-Based Trace Viewer & Usage
+
+LockScope supports two complementary workflows on Linux, macOS, and Windows: a scriptable **CLI** and a zero-dependency **Browser Web UI** (which works identically on Windows, macOS, and Linux browsers against traces recorded on any supported OS).
+
+### A. CLI Users
+
+**Prerequisites:**
+- **Linux / macOS:** `gcc` or `clang`, `make` (or `cmake`), Python ≥ 3.10.
+- **Windows:** CMake + MSVC (Visual Studio Build Tools, `/std:c11`) or MinGW-w64, Python ≥ 3.10.
+- No system `sqlite3.h` or `sudo` is required (SQLite 3.55.0 amalgamation is vendored in `third_party/`).
 
 ```bash
-# 1. Build liblockscope.so and static library
+# 1. Build the native VFS extension (Linux: .so, macOS: .dylib)
 make all
+# Or via CMake (Linux / macOS / Windows):
+cmake -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build --config Release
 
 # 2. Install the pure-stdlib `lockscope` CLI (offline-safe)
 pip install --no-build-isolation --no-deps -e .
 
 # 3. Run the end-to-end demo (shipped WAL trace + live Python + live Java)
 make demo
-
-# 4. Analyze a shipped sample trace
-lockscope analyze examples/traces/wal_ckpt_starvation/traces
-lockscope explain examples/traces/wal_ckpt_starvation/traces
 ```
+
+**Core CLI analysis commands (using the shipped WAL checkpoint starvation trace):**
+
+```bash
+# Overview summary: incidents, waits, root blockers
+lockscope analyze  examples/traces/wal_ckpt_starvation/traces
+
+# Ranked blocking connections with total/max wait and certainty
+lockscope blockers examples/traces/wal_ckpt_starvation/traces
+
+# Multi-hop blocking chains and Graphviz DOT output
+lockscope chains   examples/traces/wal_ckpt_starvation/traces --dot
+
+# Chronological lock and SQL timeline
+lockscope timeline examples/traces/wal_ckpt_starvation/traces --locks-only
+
+# Detailed observed facts vs. inferred cause, confidence factors & remediation
+lockscope explain  examples/traces/wal_ckpt_starvation/traces
+
+# Machine-readable exports (JSON, CSV, or Perfetto/Chrome Trace)
+lockscope export   examples/traces/wal_ckpt_starvation/traces --format json
+lockscope export   examples/traces/wal_ckpt_starvation/traces --format chrome-trace > trace.json
+```
+
+See the [CLI Reference](#cli-reference) below, [docs/INSTALL.md](docs/INSTALL.md), and [docs/DEMO.md](docs/DEMO.md) for full options and Docker instructions (`make docker-test`).
+
+---
+
+### B. Web UI Users
+
+**Prerequisites:** Complete the Python CLI install above (`pip install --no-build-isolation --no-deps -e .`). The browser UI requires **no Node.js, no Electron, no CDN, and no external packages** — it runs on Python's standard library across Linux, macOS, and Windows.
+
+**Start the local viewer:**
+
+```bash
+lockscope ui examples/traces/wal_ckpt_starvation/traces
+# Or specify a port and skip auto-opening a browser tab:
+lockscope ui examples/traces/wal_ckpt_starvation/traces --port 8765 --no-open
+```
+
+- **Localhost URL & browser access:** Binds strictly to `http://127.0.0.1:8765/` (never `0.0.0.0`), opens in your default browser, and enforces strict `Content-Security-Policy`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, and DOM `textContent` escaping on all trace strings.
+- **Shutdown:** Press `Ctrl+C` in the terminal running `lockscope ui` to stop the local server cleanly.
+
+#### Web UI Views (Captured from `examples/traces/wal_ckpt_starvation/traces`)
+
+**Overview, KPIs, Trace Integrity Banner & Interactive Filters:**
+![LockScope Web UI Overview showing contention KPIs, reduced observability notice, filters, and timeline](docs/assets/ui-overview.png)
+
+**Zoomable Connection / SQL / Lock Gantt Timeline:**
+![LockScope Web UI interactive Gantt timeline showing worker-R holding READ0:SHARED while worker-C waits on WAL:CKPT](docs/assets/ui-timeline.png)
+
+**Waiter-to-Holder Blocking Graph (`blocked_by` vs. `invalidated_by` & Root Blocker):**
+![LockScope Web UI blocking graph highlighting worker-R as root blocker of worker-C](docs/assets/ui-blocking-graph.png)
+
+**Findings Panel (Observed Facts Separated from Inferred Causes, SQL, Confidence & Remediation):**
+![LockScope Web UI findings panel for F1 wal_checkpoint_starvation with observed facts, inferred cause R4, confidence factors, and remediation](docs/assets/ui-findings.png)
 
 Clean Ubuntu 24.04 container build & verification:
 ```bash
@@ -161,6 +239,7 @@ All 13 subcommands work via `lockscope <cmd>` (or `PYTHONPATH=analyzer python3 -
 | `sample --db <path>` | Poll `/proc/locks` + `fdinfo` into `os-sampler.jsonl` for external holders |
 | `run -- <cmd>` | Launch command with `LOCKSCOPE_*` environment configured |
 | `evaluate <dir> --ground-truth <gt>` | Score attribution & classification accuracy against ground truth |
+| `ui <dir>` | Launch localhost-only (`127.0.0.1`) dark-themed browser trace viewer (`--port 8765`, `--no-open`) |
 | `validate <file.jsonl>` | Validate JSONL against `lockscope.event/1` schema |
 
 Exit codes: `0` clean (no warnings) · `1` warning/critical findings present · `2` input/ingest error · `3` trace integrity error under `--strict`.
@@ -185,11 +264,11 @@ make bench             # Controlled 300-cell ABBA benchmark (quiet machine, load
 
 ## Limitations & Trade-offs
 
-- **Platform & filesystem:** Linux only; local POSIX filesystems only (NFS/SMB advisory locks and `-shm` mappings are unsupported).
-- **Uninstrumented external processes:** Visible at process (TGID) granularity via `/proc/locks` (or thread + syscall granularity via optional privileged `bpftrace` on `tracepoint:filelock:fcntl_setlk`), without SQL text or same-process connection splitting.
+- **Local filesystems only:** NFS/SMB advisory locks and `-shm` mappings are unsupported.
+- **Platform OS-lock differences:** Linux exposes full process-level external holders via `/proc/locks` + `fdinfo` (plus optional privileged Linux-only `bpftrace`); macOS `fcntl(F_GETLK)` returns at most one holder per probe; Windows has no unprivileged API to enumerate external `LockFileEx` holders (explicitly reported as degraded observability).
 - **Overhead, drops & analyzer memory:** Full SQL+lock JSONL tracing adds `+28.6%` to `+43.9%` overhead on extreme synthetic micro-writes (`W2`–`W5`; use `LOCKSCOPE_LOCK_ONLY=1` for lower overhead). The pure-Python analyzer uses `~2.04 GB` peak RSS at 1M events (`~36.9k ev/s`) and does not reach the 200k ev/s stretch target.
 - **False alarms & low-confidence calibration:** Under high-concurrency WAL startup (`S10 WAL`), 3-way `WAL:RECOVER` probe contention and sub-millisecond `BEGIN IMMEDIATE` refreshes produced `9/10` healthy alarms (`13/153` false blames), and `low`-confidence findings matched ground-truth cause `6/18 (33.3%)` of the time. Findings are probable inferences, not proofs.
-- **SQLite & runtime edge cases:** Shared-cache mode (`SQLITE_OPEN_SHAREDCACHE`) flags connection ambiguity; `sqlite3_trace_v2` has one callback slot per connection; WAL `locking_mode=EXCLUSIVE` bypasses `-shm` locks; `SQLITE_BUSY_SNAPSHOT` has no failed lock call (inferred via `invalidated_by` pattern + optional `app_error` 517); OS `tid` (`gettid()`) may vary across calls on the same connection under SQLite serialized mode or Java 21 virtual-thread carrier migration; `MAP_SHARED` ring recovery survives `SIGKILL` but not kernel panic or power loss.
+- **SQLite & runtime edge cases:** Shared-cache mode (`SQLITE_OPEN_SHAREDCACHE`) flags connection ambiguity; `sqlite3_trace_v2` replacement is detected and surfaced; WAL `locking_mode=EXCLUSIVE` bypasses `-shm` locks (surfaced as `wal_exclusive_no_shm`); `SQLITE_BUSY_SNAPSHOT` has no failed lock call (inferred via `invalidated_by` pattern + automatic `wal_peek` + optional `app_error` 517); OS `tid` may vary across calls under SQLite serialized mode or Java 21 virtual-thread carrier migration (`conn_no` stays exact); file-backed ring recovery survives `SIGKILL`/`TerminateProcess` but not kernel panic or power loss.
 
 ---
 
