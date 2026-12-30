@@ -421,7 +421,7 @@ Capability comparison (what each source can and cannot say):
 3. **Stretch (decision gate G4):** uprobes on `sqlite3_prepare_v2`/`sqlite3_step`/`sqlite3_finalize` of a dynamically linked `libsqlite3.so` to recover SQL text and `sqlite3*` for uninstrumented processes (thread/time-window correlation with `os_fcntl`). Not possible for statically linked/stripped SQLite (e.g. `sqlite-jdbc`).
 4. Explicit **non-claims:** no connection attribution without uprobes; no visibility of same-process arbitration; not a replacement for the shim.
 
-Tooling decision: **bpftrace 0.20.2 (installed) + BTF**, not libbpf/clang (clang absent). Output JSON lines normalised by `ebpf/collect.py`. A 3-hour spike (`T4-EBPF-1`) produces the capability matrix with measured overhead; the go/no-go for the uprobe stretch is recorded in `docs/EBPF_ASSESSMENT.md`. Because `sudo` is password-protected here, eBPF runs need the user to execute `sudo` commands once — flagged as a human dependency.
+Tooling decision: **bpftrace 0.20.2 (installed) + BTF**, not libbpf/clang (clang absent). Output JSON lines normalised by `ebpf/collect.py`. The uprobe SQL stretch was assessed as NO-GO for bundled `sqlite-jdbc` and redundant with the VFS shim for Python/C. Because `sudo` is password-protected here, eBPF runs require privileged user execution.
 
 ## 17. CLI and JSON report schema
 

@@ -2,9 +2,9 @@
 
 **Connection-level lock-contention attribution and root-cause analysis for SQLite on Linux.**
 
-When SQLite returns `SQLITE_BUSY` (`database is locked`) or `SQLITE_BUSY_SNAPSHOT`, it tells you *that* an operation could not acquire a lock—never *which* application connection held the conflicting lock, for how long, what SQL it was running, or why. OS tools like `lsof`, `/proc/locks`, and `lockwho` can name a lock-holding *process* during a poll, but Linux POSIX byte-range locks are per-process, short locks vanish between poll ticks, and same-process SQLite connections are arbitrated in user space without ever calling `fcntl(2)`.
+When SQLite returns `SQLITE_BUSY` (`database is locked`), it reports *that* a lock request failed—never *which* application connection held the conflicting lock, for how long, or what SQL it was running. In WAL mode, `SQLITE_BUSY_SNAPSHOT` is subtler still: `sqlite3WalBeginWriteTransaction` *acquires* `WAL_WRITE` successfully, discovers that another writer modified the wal-index header since the reader's snapshot began, and immediately releases `WAL_WRITE` without any failed lock call—making the culprit an *invalidating* prior writer rather than a current holder. Meanwhile, OS inspection tools (`lsof`, `/proc/locks`, `lockwho`) operate at **process (TGID)** granularity because Linux POSIX `fcntl(F_SETLK)` locks belong to the process rather than a thread or file descriptor (closing any fd to the inode drops all of that process's POSIX locks), short locks vanish between poll ticks, and SQLite's `unix` VFS arbitrates conflicts between connections inside the **same process** in user space via `unixInodeInfo` without ever calling `fcntl(2)`.
 
-**LockScope** bridges that gap. It instruments SQLite's Virtual File System (VFS) layer in C, records lock and WAL shared-memory events through a bounded lock-free ring buffer, correlates file handles with connections and SQL statements, replays SQLite's rollback and WAL lock-state machines across processes, reconstructs waiter-to-holder blocking graphs, and produces evidence-backed root-cause explanations that explicitly separate **observed facts** from **inferred causes**.
+**LockScope** bridges that gap. It instruments SQLite's Virtual File System (VFS) layer in C, records lock and WAL shared-memory events through a bounded lock-free ring buffer, correlates file handles with connections and SQL statements, replays SQLite's rollback and WAL lock-state machines across processes, reconstructs waiter-to-holder (`blocked_by`) and stale-snapshot (`invalidated_by`) graphs, and produces evidence-backed **probable** root-cause explanations that explicitly separate **observed facts** from **inferred causes**.
 
 ---
 
@@ -29,8 +29,8 @@ flowchart LR
 ```
 
 - **Hard boundary = JSONL files (`lockscope.event/1`).** The C shim never links to Python, never runs analysis logic on SQLite's locking path, and never spawns servers, brokers, or web dashboards.
-- **Portable loadable extension.** `build/liblockscope.so` uses `sqlite3ext.h` (zero undefined SQLite symbols) and returns `SQLITE_OK_LOAD_PERMANENTLY`, so the same `.so` loads into system `libsqlite3.so.0` (Python 3.12 / SQLite 3.45.1), `sqlite-jdbc`'s bundled SQLite (3.55.0), and static C builds.
-- **Crash-recoverable ring.** `proc-*.ring` is a `MAP_SHARED` file-backed ring; if a process is killed with `SIGKILL`, `lockscope recover` salvages unflushed events into `proc-*.recovered.jsonl`.
+- **Portable loadable extension (Linux, host SQLite ≥ 3.35 with loadable extensions enabled).** `build/liblockscope.so` uses `sqlite3ext.h` (zero undefined SQLite symbols) and returns `SQLITE_OK_LOAD_PERMANENTLY`. Tested on system `libsqlite3.so.0` 3.45.1 (Python 3.12), vendored SQLite 3.55.0, and `sqlite-jdbc-3.55.0.0.jar` (not compatible with static builds compiled with `-DSQLITE_OMIT_LOAD_EXTENSION`).
+- **Crash-recoverable ring.** `proc-*.ring` is a `MAP_SHARED` file-backed ring; if a process is killed with `SIGKILL` (not kernel panic or power loss), `lockscope recover` salvages unflushed events into `proc-*.recovered.jsonl`.
 
 ---
 
@@ -38,17 +38,17 @@ flowchart LR
 
 Verified against source code ([docs/PRIOR_ART.md](docs/PRIOR_ART.md)) and measured directly on identical workloads ([docs/BENCHMARKS.md](docs/BENCHMARKS.md)):
 
-| Capability | LockScope | `lockwho` (0.1.0) | `sqlite-wal-doctor` (0.1.0) | SQLite `vfstrace.c` | `lsof` / `/proc/locks` |
-|---|---|---|---|---|---|
-| Instrumentation required | Loadable VFS `.so` | None (OS poll) | None (DB/conn audit) | Compile-in VFS | None (OS poll) |
-| Granularity | **Connection + thread + SQL** | Process (PID) | Database / pragma config | VFS file handle | Process (PID) |
-| Same-process 2-conn contention | **Yes (exact conn)** | No (1 PID, 0 waiters) | No | Raw text log only | No |
-| 1 ms / 10 ms lock detection | **100% / 100%** | 10% / 10% (`0.1s` poll) | N/A | 100% (unstructured) | 0% / 0% (`0.1s` poll) |
-| Failed lock attempts & wait intervals | **Yes (replayed)** | No | No | Raw return codes | No |
-| Blocking chains, cycles & root cause | **Yes (facts vs inferences)** | No | Config recommendations | No | No |
-| External uninstrumented holders | Yes (`/proc/locks` or eBPF) | **Yes (native strength)** | No | No | Process list only |
+| Capability | LockScope | `lockwho` (0.1.0) | `sqlite-wal-doctor` (0.1.0) | SQLite `vfstrace.c` | `/proc/locks` poll | `lsof -F pfnl` poll |
+|---|---|---|---|---|---|---|
+| Instrumentation required | Loadable VFS `.so` | None (OS poll) | None (DB/conn audit) | Compile-in VFS | None (OS poll) | None (OS poll) |
+| Granularity | **Connection + OS `tid` + SQL** | Process (PID) + SQLite lock name | Database / pragma config | VFS file handle | Process (PID) + raw byte range | Process (PID) + coarse `r/w` char |
+| Same-process 2-conn contention | **Yes (exact conn)** | No (1 PID, 0 waiters) | No | Raw text log only | No (1 PID, 0 waiters) | No (1 PID) |
+| 1 ms / 10 ms lock detection | **100% / 100%** | 10% / 10% (`0.1s`); 70% / 100% (`0.01s`)* | N/A | 100% (unstructured) | 20% / 10% (`100ms`); 60% / 90% (`10ms`) | 0–10% / 0% (`100ms`, ~132ms/call) |
+| Failed lock attempts & wait intervals | **Yes (replayed)** | No | No | Raw return codes | No | No |
+| Blocking chains, cycles & probable cause | **Yes (facts vs inferences)** | No | Config recommendations | No | No | No |
+| External uninstrumented holders | Yes (`/proc/locks` or eBPF) | **Yes (native strength)** | No | No | Raw inode locks | Open FDs & coarse locks |
 
-*Fairness note:* `lockwho` requires zero instrumentation and works immediately on unmodified processes; LockScope requires loading the VFS extension to achieve connection-, SQL-, and event-level attribution.
+*\*Measured on a real rollback SQLite DB (`bench/results/lockwho_comparison.json` & `tool_comparison.json`): `COMMIT` fsync extends a 1 ms sleep hold to ~7–12 ms on disk, which `lockwho --interval 0.01` catches 70% of the time, while default `lockwho --interval 0.1` misses 90% of both 1 ms and 10 ms holds. Fairness note: `lockwho`, `/proc/locks`, and `lsof` require zero instrumentation and work on unmodified processes; LockScope requires loading the VFS extension.*
 
 ---
 
@@ -66,7 +66,7 @@ All numbers below come directly from checked-in benchmark and evaluation artifac
 | **Lock-free ring enqueue** (`tests/c/t_stress.c`) | **p99.9 = 359 ns** (`p50 = 62 ns`, `p99 = 130 ns`) | Post-audit verified (`2026-12-30`); historical pre-audit `t_stress` (`2026-12-29`): `p99.9 = 526 ns` |
 | **Micro-write overhead (full record `B3`, 300-cell baseline)** | **+28.6% to +43.9%** | Missed `< 10%` target on synthetic micro-writes (`W2`–`W5`); met on `W1` (`-6.5%`), `W6` (`+3.8%`), `B1` (`-13.1%` to `+9.1%`) |
 | **Micro-write event drops (`B3`, 300-cell baseline)** | **24.2%–58.9%** on `W2`–`W5` | Post-audit targeted run (`bench/run_microwrite_targeted.py`, 3 reps × 2 s): **0.00% drops** on `W2`/`W5` `B3`/`B5` (up to `3.98M` events at `330.8k ev/s` on `W5 B3`, `+32.8%` overhead) |
-| **Analyzer throughput** (`bench/results/analyzer_scaling.json`) | **47.7k ev/s @ 10k; 38.9k ev/s @ 500k; 36.9k ev/s @ 1M** | Linear `O(N)` post-audit (`500k` `classify`: `234.8s → 3.44s`, **68.2×** speedup; `1M` in `27.1s`, peak RSS `2.04 GB`) |
+| **Analyzer throughput** (`bench/results/analyzer_scaling.json`) | **47.7k ev/s @ 10k; 38.9k ev/s @ 500k; 36.9k ev/s @ 1M** | Empirically near-linear scaling observed across 10k–1M synthetic events (`500k` `classify`: `234.8s → 3.44s`, **68.2×** speedup; `1M` in `27.1s`, peak RSS `2.04 GB`) |
 
 > **Maturity note:** LockScope is an audited research/engineering diagnostic tool, not a production-hardened commercial APM. Full-recording mode adds measurable overhead on extreme micro-write workloads (mitigated by `LOCKSCOPE_LOCK_ONLY=1`), and uninstrumented processes remain bounded by Linux `/proc/locks` or privileged eBPF visibility.
 
@@ -185,10 +185,11 @@ make bench             # Controlled 300-cell ABBA benchmark (quiet machine, load
 
 ## Limitations & Trade-offs
 
-- **Linux only; local filesystems only** (NFS/SMB advisory locks unsupported).
-- **Uninstrumented external processes** are visible at process granularity via `/proc/locks` (or thread+syscall granularity via optional privileged `bpftrace` on `tracepoint:filelock:fcntl_setlk`), without SQL text or same-process connection splitting.
-- **High-rate micro-write overhead:** Full SQL+lock JSONL tracing saturates single-threaded I/O at extreme ops/s; use `LOCKSCOPE_LOCK_ONLY=1` for low-overhead contention capture.
-- **SQLite edge cases:** Shared-cache mode (`SQLITE_OPEN_SHAREDCACHE`) flags connection ambiguity; `sqlite3_trace_v2` has one callback slot per connection; WAL `locking_mode=EXCLUSIVE` bypasses `-shm` locks.
+- **Platform & filesystem:** Linux only; local POSIX filesystems only (NFS/SMB advisory locks and `-shm` mappings are unsupported).
+- **Uninstrumented external processes:** Visible at process (TGID) granularity via `/proc/locks` (or thread + syscall granularity via optional privileged `bpftrace` on `tracepoint:filelock:fcntl_setlk`), without SQL text or same-process connection splitting.
+- **Overhead, drops & analyzer memory:** Full SQL+lock JSONL tracing adds `+28.6%` to `+43.9%` overhead on extreme synthetic micro-writes (`W2`–`W5`; use `LOCKSCOPE_LOCK_ONLY=1` for lower overhead). The pure-Python analyzer uses `~2.04 GB` peak RSS at 1M events (`~36.9k ev/s`) and does not reach the 200k ev/s stretch target.
+- **False alarms & low-confidence calibration:** Under high-concurrency WAL startup (`S10 WAL`), 3-way `WAL:RECOVER` probe contention and sub-millisecond `BEGIN IMMEDIATE` refreshes produced `9/10` healthy alarms (`13/153` false blames), and `low`-confidence findings matched ground-truth cause `6/18 (33.3%)` of the time. Findings are probable inferences, not proofs.
+- **SQLite & runtime edge cases:** Shared-cache mode (`SQLITE_OPEN_SHAREDCACHE`) flags connection ambiguity; `sqlite3_trace_v2` has one callback slot per connection; WAL `locking_mode=EXCLUSIVE` bypasses `-shm` locks; `SQLITE_BUSY_SNAPSHOT` has no failed lock call (inferred via `invalidated_by` pattern + optional `app_error` 517); OS `tid` (`gettid()`) may vary across calls on the same connection under SQLite serialized mode or Java 21 virtual-thread carrier migration; `MAP_SHARED` ring recovery survives `SIGKILL` but not kernel panic or power loss.
 
 ---
 

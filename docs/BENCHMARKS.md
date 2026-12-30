@@ -1,6 +1,6 @@
 # LockScope — Benchmark & Evaluation Results
 
-All figures below were measured directly on this machine using checked-in scripts, pinned raw outputs, and SHA-256 checksums. Research targets from `PROJECT_SPEC.md §7` are scored honestly as **MET**, **PARTIAL**, or **NOT MET**.
+All figures below were measured directly on this machine using checked-in scripts, pinned raw outputs, and SHA-256 checksums. Research targets are scored honestly as **MET**, **PARTIAL**, or **NOT MET**.
 
 ## 1. Environment & Raw Artifacts
 
@@ -19,7 +19,7 @@ All figures below were measured directly on this machine using checked-in script
 
 ---
 
-## 2. Target Scorecard (`PROJECT_SPEC.md §7`)
+## 2. Target Scorecard
 
 | Metric | Target | Measured Result | Verdict |
 |---|---|---|---|
@@ -30,7 +30,7 @@ All figures below were measured directly on this machine using checked-in script
 | Throughput overhead (`B1` passthrough) | < 10 % | `-13.1 %` to `+9.1 %` across all 6 workloads | **MET** |
 | Throughput overhead (`B5` lock-only) | < 10 % | 300-cell baseline: `W1` `-21.3 %`, `W2` `+3.6 %`, `W6` `-0.9 %`; `W3`–`W5` `+33.4 %` to `+41.8 %` | **PARTIAL** |
 | Event loss under extreme load | 0 at documented load | Baseline: `24.2 %–64.1 %` on `W2`–`W5` bursts; **post-audit targeted (`run_microwrite_targeted.py`): `0.00 %` drops** across `W2`/`W5` `B3`/`B5` (up to `3.98 M` events @ `330.8 k ev/s`) | **MET (post-audit targeted)** |
-| Analyzer throughput | ≥ 200 k events/s | Post-audit `bisect` optimization: `47.7 k ev/s` @10 k, `41.8 k ev/s` @100 k, **`38.9 k ev/s` @500 k** (`3.44 s` classify, **68.2×** speedup), `36.9 k ev/s` @1 M | **NOT MET** (linear O(N) achieved, pure-Python bound) |
+| Analyzer throughput | ≥ 200 k events/s | Post-audit `bisect` optimization: `47.7 k ev/s` @10 k, `41.8 k ev/s` @100 k, **`38.9 k ev/s` @500 k** (`3.44 s` classify, **68.2×** speedup), `36.9 k ev/s` @1 M | **NOT MET** (empirically near-linear, pure-Python bound) |
 
 ---
 
@@ -130,7 +130,7 @@ Replacing O(W × S) scans in `classify.py` with pre-indexed `bisect` `_IntervalI
 | `10,000` | 0.048 s | 0.043 s | 1.1× | 0.141 s | 0.210 s | 47,690 ev/s | 40.7 MB |
 | `100,000` | 5.204 s | 0.615 s | **8.5×** | 6.170 s | 2.392 s | 41,811 ev/s | 222.2 MB |
 | `500,000` | **234.787 s** | **3.443 s** | **68.2×** | **240.196 s** | **12.865 s** | **38,865 ev/s** | 1,030.7 MB |
-| `1,000,000` | *(infeasible)* | **6.924 s** | **linear O(N)** | — | **27.100 s** | **36,900 ev/s** | 2,041.1 MB |
+| `1,000,000` | *(infeasible)* | **6.924 s** | **near-linear** | — | **27.100 s** | **36,900 ev/s** | 2,041.1 MB |
 
 ### 6.2 Post-Audit Targeted Micro-Write Verification (`bench/run_microwrite_targeted.py` → `bench/results/microwrite_targeted_post_audit.json`)
 Adaptive flusher draining (`core/recorder.c`), direct integer/hex formatting (`core/jsonw.c`), lock-free CAS `g_sql_seen`, and 64-byte cache-line padding eliminated drops across all tested micro-write recording configs (`3` ABBA reps × `2.0 s`, `cpus=0-11`):

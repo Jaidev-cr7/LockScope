@@ -76,9 +76,9 @@
 
 ---
 
-## 3. Corrections to `PROJECT_SPEC.md §2`
+## 3. Source-Verified Clarifications
 
-Auditing the actual source revealed the following inaccuracies or omissions in `PROJECT_SPEC.md §2` (to be kept in mind for docs/README):
+Auditing the actual upstream source revealed the following details and nuances to keep accurate across public documentation:
 
 1. **`sqlite-wal-doctor` description in §2 was inaccurate:** §2 described it as checking WAL configuration *"via measurement scripts on temp databases."* In reality, `examples/measure.py` is only a demo script. The actual tool provides two clean production APIs: `inspect_file(path)` / CLI (file-level inspection of persisted pragmas + `-wal`/`-shm` size heuristic) and `check_connection(conn)` / `assert_sane(conn)` (live-connection CI/test-suite gate for session pragmas `busy_timeout`, `synchronous`, `wal_autocheckpoint`).
 2. **`lockwho` platform and capabilities understated in §2:** §2 omitted that `lockwho` supports **both Linux and macOS**, resolves **OFD locks** via `/proc/<pid>/fdinfo`, detects **blocking checkpoints** (`WAL-WRITE` + `WAL-CHECKPOINT` on one PID), and reports **idle WAL connections** separately in single-shot mode. Its real limits are process-only granularity, polling interval blindness, collapsed `WAL-READ` slots (no `READ0` vs `READ1..4` distinction and no `-shm` read-mark peek), and absence of waiter/failure/SQL/causal reconstruction.
